@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05070f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="呼吸ガイド">
+<title>呼吸ガイド</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --fg: #dfe6f5;
+    --muted: #8a96b3;
+    --accent: #7fb8d9;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(ellipse at center, #0d1530 0%, #05070f 70%, #000 100%);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #stage {
+    flex: 1;
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    min-height: 0;
+  }
+  #circle {
+    width: min(72vw, 52vh, 360px);
+    height: min(72vw, 52vh, 360px);
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 45%, rgba(127,184,217,0.55) 0%, rgba(70,120,170,0.35) 55%, rgba(40,70,120,0.15) 100%);
+    box-shadow: 0 0 60px rgba(127,184,217,0.25);
+    transform: scale(0.45);
+    will-change: transform;
+  }
+  #label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    letter-spacing: 0.2em;
+    pointer-events: none;
+  }
+  #remaining {
+    min-height: 1.5em;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    font-size: 18px;
+    margin-bottom: 8px;
+  }
+  #message {
+    min-height: 1.5em;
+    color: #e8b3a6;
+    font-size: 15px;
+    text-align: center;
+    margin-bottom: 12px;
+  }
+  #controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    justify-content: center;
+    align-items: center;
+  }
+  button, select {
+    font: inherit;
+    font-size: 17px;
+    color: var(--fg);
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 999px;
+    padding: 10px 22px;
+    min-height: 44px;
+  }
+  button.primary { border-color: var(--accent); }
+  select { padding-right: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <div id="circle"></div>
+    <div id="label" aria-live="polite"></div>
+  </div>
+  <div id="remaining"></div>
+  <div id="message" role="alert"></div>
+  <div id="controls">
+    <button id="btnStart" class="primary" type="button">開始</button>
+    <button id="btnRetry" class="primary" type="button">再試行</button>
+    <button id="btnResume" class="primary" type="button">再開</button>
+    <button id="btnStop" type="button">停止</button>
+    <select id="selTimer" aria-label="タイマー">
+      <option value="0">タイマーなし</option>
+      <option value="3">3分</option>
+      <option value="5">5分</option>
+      <option value="10">10分</option>
+    </select>
+    <button id="btnMute" type="button" aria-pressed="false">音 ON</button>
+  </div>
+  <audio id="audio" preload="auto" playsinline></audio>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---- 定数(仕様書 4. 音) ----
+  var SAMPLE_RATE = 22050;
+  var INHALE_SEC = 4;
+  var EXHALE_SEC = 6;
+  var CYCLE_SEC = INHALE_SEC + EXHALE_SEC; // 10秒
+  var CUE_SEC = 0.5;
+  var INHALE_FREQ = 660; // 「吸う」の合図(E5付近)
+  var EXHALE_FREQ = 440; // 「吐く」の合図(A4)
+  var CUE_GAIN = 0.4;
+  var TIMER_CHOICES = [0, 3, 5, 10];
+  var STORAGE_KEY = 'breathing-guide:v1';
+
+  // 円の大きさ(最小・最大の拡大率)
+  var SCALE_MIN = 0.45;
+  var SCALE_MAX = 1.0;
+
+  // ---- 例外を意図的に起こすための指定(試験用) ----
+  // ?fail=generate : 1回目の音声生成を失敗させる(再試行で成功する)
+  // ?fail=play     : 1回目の再生を「拒否」として扱う(再タップで開始できる)
+  // ?fail=storage  : 保存の読み書きをすべて失敗させる
+  var failParam = '';
+  try { failParam = new URLSearchParams(location.search).get('fail') || ''; } catch (e) { failParam = ''; }
+  var failGenerateOnce = failParam === 'generate';
+  var failPlayOnce = failParam === 'play';
+  var failStorage = failParam === 'storage';
+
+  // ---- 要素 ----
+  var audio = document.getElementById('audio');
+  var circle = document.getElementById('circle');
+  var label = document.getElementById('label');
+  var remainingEl = document.getElementById('remaining');
+  var messageEl = document.getElementById('message');
+  var btnStart = document.getElementById('btnStart');
+  var btnRetry = document.getElementById('btnRetry');
+  var btnResume = document.getElementById('btnResume');
+  var btnStop = document.getElementById('btnStop');
+  var selTimer = document.getElementById('selTimer');
+  var btnMute = document.getElementById('btnMute');
+
+  // ---- 設定(localStorage、失敗時はメモリ) ----
+  var settings = { muted: false, timer: 5 };
+
+  function loadSettings() {
+    try {
+      if (failStorage) throw new Error('storage disabled for test');
+      var raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      var obj = JSON.parse(raw);
+      if (obj && typeof obj.muted === 'boolean') settings.muted = obj.muted;
+      if (obj && TIMER_CHOICES.indexOf(obj.timer) !== -1) settings.timer = obj.timer;
+    } catch (e) {
+      // 読めなければ初期値のまま続ける
+    }
+  }
+
+  function saveSettings() {
+    try {
+      if (failStorage) throw new Error('storage disabled for test');
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    } catch (e) {
+      // 保存できなくても、メモリ上の値で動作を続ける
+    }
+  }
+
+  // ---- 音声生成(モノラル・16bit・22,050Hz の WAV) ----
+  function renderCue(samples, offset, freq) {
+    var n = Math.round(CUE_SEC * SAMPLE_RATE);
+    var attack = 0.012 * SAMPLE_RATE;   // 立ち上がり 12ms
+    var release = 0.06 * SAMPLE_RATE;   // 終わり 60ms で 0 へ
+    var tau = 0.16 * SAMPLE_RATE;       // 減衰の時定数
+    for (var i = 0; i < n; i++) {
+      var env = Math.exp(-i / tau);
+      if (i < attack) {
+        var a = Math.sin((Math.PI / 2) * (i / attack));
+        env *= a * a;
+      }
+      if (i > n - release) {
+        var r = (n - i) / release;
+        env *= r * r;
+      }
+      var t = i / SAMPLE_RATE;
+      var w = Math.sin(2 * Math.PI * freq * t) + 0.12 * Math.sin(2 * Math.PI * 2 * freq * t);
+      var v = Math.round(env * w * CUE_GAIN / 1.12 * 32767);
+      samples[offset + i] = v;
+    }
+  }
+
+  function buildCycle() {
+    var cycle = new Int16Array(CYCLE_SEC * SAMPLE_RATE); // 0 で初期化 = 無音
+    renderCue(cycle, 0, INHALE_FREQ);
+    renderCue(cycle, INHALE_SEC * SAMPLE_RATE, EXHALE_FREQ);
+    return cycle;
+  }
+
+  function writeAscii(view, pos, s) {
+    for (var i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i));
+  }
+
+  function buildWav(seconds) {
+    if (failGenerateOnce) {
+      failGenerateOnce = false;
+      throw new Error('generation failure (test)');
+    }
+    var totalSamples = seconds * SAMPLE_RATE;
+    var dataBytes = totalSamples * 2;
+    var buf = new ArrayBuffer(44 + dataBytes);
+    var view = new DataView(buf);
+    writeAscii(view, 0, 'RIFF');
+    view.setUint32(4, 36 + dataBytes, true);
+    writeAscii(view, 8, 'WAVE');
+    writeAscii(view, 12, 'fmt ');
+    view.setUint32(16, 16, true);          // fmt チャンク長
+    view.setUint16(20, 1, true);           // PCM
+    view.setUint16(22, 1, true);           // モノラル
+    view.setUint32(24, SAMPLE_RATE, true);
+    view.setUint32(28, SAMPLE_RATE * 2, true); // バイト/秒
+    view.setUint16(32, 2, true);           // ブロック長
+    view.setUint16(34, 16, true);          // 16bit
+    writeAscii(view, 36, 'data');
+    view.setUint32(40, dataBytes, true);
+
+    var samples = new Int16Array(buf, 44, totalSamples);
+    var cycle = buildCycle();
+    for (var off = 0; off < totalSamples; off += cycle.length) {
+      var len = Math.min(cycle.length, totalSamples - off);
+      samples.set(len === cycle.length ? cycle : cycle.subarray(0, len), off);
+    }
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+
+  // 用意済みの音声(タイマー設定ごとに1つ)
+  var prepared = null; // { timer: number, url: string }
+
+  function releasePrepared() {
+    if (prepared) {
+      try { URL.revokeObjectURL(prepared.url); } catch (e) {}
+      prepared = null;
+    }
+  }
+
+  function prepareAudio(timer) {
+    if (prepared && prepared.timer === timer) return;
+    releasePrepared();
+    var seconds = timer === 0 ? CYCLE_SEC : timer * 60;
+    var blob = buildWav(seconds);
+    var url = URL.createObjectURL(blob);
+    prepared = { timer: timer, url: url };
+    audio.loop = timer === 0;
+    audio.src = url;
+  }
+
+  // ---- 状態 ----
+  // 'stopped' | 'preparing' | 'playing' | 'paused' | 'error'
+  var state = 'stopped';
+  var message = '';
+
+  function setState(next, msg) {
+    state = next;
+    message = msg || '';
+    updateControls();
+    updateMediaSessionState();
+    render();
+  }
+
+  function updateControls() {
+    btnStart.hidden = state !== 'stopped';
+    btnRetry.hidden = state !== 'error';
+    btnResume.hidden = state !== 'paused';
+    btnStop.hidden = !(state === 'playing' || state === 'paused');
+    selTimer.hidden = !(state === 'stopped' || state === 'error');
+    selTimer.disabled = !(state === 'stopped' || state === 'error');
+    btnMute.hidden = state === 'preparing';
+    btnMute.textContent = settings.muted ? '音 OFF' : '音 ON';
+    btnMute.setAttribute('aria-pressed', settings.muted ? 'true' : 'false');
+    selTimer.value = String(settings.timer);
+    messageEl.textContent = message;
+  }
+
+  // ---- 表示(currentTime から計算) ----
+  function easeInOut(x) {
+    return 0.5 - 0.5 * Math.cos(Math.PI * x);
+  }
+
+  function formatRemaining(sec) {
+    var m = Math.floor(sec / 60);
+    var s = sec % 60;
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+
+  function render() {
+    var scale = SCALE_MIN;
+    var text = '';
+    var remain = '';
+    var ct = 0;
+
+    if (state === 'playing' || state === 'paused') {
+      ct = audio.currentTime || 0;
+      var phase = ct % CYCLE_SEC;
+      if (phase < INHALE_SEC) {
+        scale = SCALE_MIN + (SCALE_MAX - SCALE_MIN) * easeInOut(phase / INHALE_SEC);
+        text = '吸う';
+      } else {
+        scale = SCALE_MAX - (SCALE_MAX - SCALE_MIN) * easeInOut((phase - INHALE_SEC) / EXHALE_SEC);
+        text = '吐く';
+      }
+      if (state === 'paused') text = '';
+      if (settings.timer > 0 && prepared && prepared.timer > 0) {
+        var left = Math.max(0, Math.ceil(prepared.timer * 60 - ct));
+        remain = '残り ' + formatRemaining(left);
+      }
+    } else if (state === 'preparing') {
+      text = '準備中';
+    }
+
+    circle.style.transform = 'scale(' + scale.toFixed(4) + ')';
+    if (label.textContent !== text) label.textContent = text;
+    if (remainingEl.textContent !== remain) remainingEl.textContent = remain;
+  }
+
+  function loop() {
+    render();
+    window.requestAnimationFrame(loop);
+  }
+
+  // ---- 操作 ----
+  function playAudio() {
+    if (failPlayOnce) {
+      failPlayOnce = false;
+      var err = new Error('play rejected (test)');
+      err.name = 'NotAllowedError';
+      return Promise.reject(err);
+    }
+    var p = audio.play();
+    return p && typeof p.then === 'function' ? p : Promise.resolve();
+  }
+
+  function start() {
+    if (state !== 'stopped' && state !== 'error') return;
+    setState('preparing');
+    try {
+      prepareAudio(settings.timer);
+    } catch (e) {
+      releasePrepared();
+      setState('error', '音声を用意できませんでした。');
+      return;
+    }
+    audio.muted = settings.muted;
+    try { audio.currentTime = 0; } catch (e) {}
+    // 生成は同期で行い、タップと同じ処理の中で play() を呼ぶ
+    playAudio().then(function () {
+      if (state === 'preparing') setState('playing');
+    }, function (e) {
+      if (state !== 'preparing') return;
+      audio.pause();
+      try { audio.currentTime = 0; } catch (e2) {}
+      if (e && e.name === 'NotAllowedError') {
+        setState('stopped', '再生できませんでした。もう一度「開始」を押してください。');
+      } else {
+        setState('error', '音声を再生できませんでした。');
+      }
+    });
+  }
+
+  function stop() {
+    setState('stopped');
+    audio.pause();
+    try { audio.currentTime = 0; } catch (e) {}
+  }
+
+  function resume() {
+    if (state !== 'paused') return;
+    playAudio().then(null, function (e) {
+      if (state === 'paused') {
+        message = (e && e.name === 'NotAllowedError')
+          ? '再生できませんでした。もう一度「再開」を押してください。'
+          : '音声を再生できませんでした。';
+        updateControls();
+      }
+    });
+  }
+
+  btnStart.addEventListener('click', start);
+  btnRetry.addEventListener('click', start);
+  btnResume.addEventListener('click', resume);
+  btnStop.addEventListener('click', stop);
+
+  selTimer.addEventListener('change', function () {
+    if (state !== 'stopped' && state !== 'error') {
+      selTimer.value = String(settings.timer);
+      return;
+    }
+    var v = parseInt(selTimer.value, 10);
+    if (TIMER_CHOICES.indexOf(v) === -1) v = 5;
+    settings.timer = v;
+    saveSettings();
+    message = '';
+    updateControls();
+  });
+
+  btnMute.addEventListener('click', function () {
+    settings.muted = !settings.muted;
+    audio.muted = settings.muted; // 再生と円はそのまま
+    saveSettings();
+    updateControls();
+  });
+
+  // ---- 音声側の出来事に表示を合わせる ----
+  audio.addEventListener('playing', function () {
+    if (state === 'preparing' || state === 'paused') setState('playing');
+  });
+
+  audio.addEventListener('play', function () {
+    // ロック画面などから再開された場合
+    if (state === 'paused') setState('playing');
+  });
+
+  audio.addEventListener('pause', function () {
+    // 停止ボタン・満了以外の一時停止(ロック画面、OS の割り込みなど)
+    if (state === 'playing' && !audio.ended) setState('paused');
+  });
+
+  audio.addEventListener('ended', function () {
+    // 時間満了:停止と同じ状態にする
+    if (state === 'playing' || state === 'paused') {
+      setState('stopped');
+      try { audio.currentTime = 0; } catch (e) {}
+    }
+  });
+
+  audio.addEventListener('error', function () {
+    if (state === 'preparing' || state === 'playing' || state === 'paused') {
+      releasePrepared();
+      setState('error', '音声を再生できませんでした。');
+    }
+  });
+
+  function syncWithAudio() {
+    if (state === 'playing' && audio.paused) {
+      if (audio.ended) { setState('stopped'); try { audio.currentTime = 0; } catch (e) {} }
+      else setState('paused');
+    } else if (state === 'paused' && !audio.paused) {
+      setState('playing');
+    } else {
+      render();
+    }
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') syncWithAudio();
+  });
+  window.addEventListener('pageshow', syncWithAudio);
+
+  // ---- Media Session(非対応なら省く) ----
+  var ms = ('mediaSession' in navigator) ? navigator.mediaSession : null;
+
+  function setupMediaSession() {
+    if (!ms) return;
+    try {
+      if (typeof window.MediaMetadata === 'function') {
+        ms.metadata = new window.MediaMetadata({
+          title: '呼吸ガイド',
+          artist: '吸う4秒・吐く6秒'
+        });
+      }
+    } catch (e) {}
+    try {
+      ms.setActionHandler('play', function () {
+        if (state === 'paused') resume();
+        else if (state === 'stopped' || state === 'error') start();
+      });
+    } catch (e) {}
+    try {
+      ms.setActionHandler('pause', function () {
+        if (state === 'playing') audio.pause();
+      });
+    } catch (e) {}
+  }
+
+  function updateMediaSessionState() {
+    if (!ms) return;
+    try {
+      ms.playbackState = state === 'playing' ? 'playing'
+        : state === 'paused' ? 'paused' : 'none';
+    } catch (e) {}
+  }
+
+  // ---- 初期化 ----
+  loadSettings();
+  audio.muted = settings.muted;
+  setupMediaSession();
+  setState('stopped');
+  window.requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
