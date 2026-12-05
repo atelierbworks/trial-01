@@ -129,15 +129,16 @@
 
   // ---- 波の音の調整値(ここだけ変えれば音が変わる) ----
   // 周期内 0秒=谷(いちばん静かでこもる)、4秒=山(いちばん大きく明るい)。
-  // 0→4秒は音量(dB)と明るさが直線的に上がり、4→10秒は直線的に下がる。
+  // 0→4秒は音量(dB)と明るさがなめらかに上がり、4→10秒はなめらかに下がる
+  // (円と同じ、ゆっくり始まり、ゆっくり止まる曲線)。
   var WAVE_SEED = 20261205;      // 乱数の種(毎回同じ波になる)
-  var WAVE_DEPTH_DB = 12;        // 谷と山の音量差(dB。明るさの変化でさらに数dB広がる)
-  var WAVE_PEAK = 0.35;          // 波形の最大値(フルスケールに対する比)
-  var CUTOFF_LOW_HZ = 350;       // 谷での明るさ(ローパスの周波数)
-  var CUTOFF_HIGH_HZ = 1600;     // 山での明るさ(ローパスの周波数)
-  var FILTER_Q = 0.8;            // ローパスの鋭さ(大きいほど音の高さ感が強い)
+  var WAVE_DEPTH_DB = 7;         // 谷と山の音量差(dB。明るさの変化でさらに数dB広がる)
+  var WAVE_PEAK = 0.28;          // 波形の最大値(フルスケールに対する比)
+  var CUTOFF_LOW_HZ = 300;       // 谷での明るさ(ローパスの周波数)
+  var CUTOFF_HIGH_HZ = 900;      // 山での明るさ(ローパスの周波数)
+  var FILTER_Q = 0.7;            // ローパスの鋭さ(大きいほど音の高さ感が強い)
   var HIGHPASS_HZ = 40;          // 低すぎる成分を除く
-  var TEXTURE_DB = 1.0;          // 波の表面の細かな揺らぎ(dB、0で無効。山と谷では0になる)
+  var TEXTURE_DB = 0.5;          // 波の表面の細かな揺らぎ(dB、0で無効。山と谷では0になる)
   var TEXTURE_HZ = [0.7, 1.3];   // 揺らぎの周波数(10秒で割り切れるよう0.1Hzの倍数)
   var SEAM_SEC = 0.5;            // 周期の端をつなぐクロスフェードの長さ(谷に置く)
   var PREROLL_SEC = 1;           // フィルタを落ち着かせるための助走
@@ -213,7 +214,9 @@
 
   // 周期内の位置(秒)→ 波の高さ 0(谷)〜1(山)
   function waveLevel(phase) {
-    return phase < INHALE_SEC ? phase / INHALE_SEC : 1 - (phase - INHALE_SEC) / EXHALE_SEC;
+    return phase < INHALE_SEC
+      ? 0.5 - 0.5 * Math.cos(Math.PI * phase / INHALE_SEC)
+      : 0.5 + 0.5 * Math.cos(Math.PI * (phase - INHALE_SEC) / EXHALE_SEC);
   }
 
   // 1周期(10秒)分の波の音。末尾から先頭へ切れ目なくつながる。
@@ -301,15 +304,21 @@
     for (var i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i));
   }
 
+  // 1本の WAV を、ヘッダと「10秒の1周期」の繰り返しで組み立てる。
+  // 1周期は1つの Blob にし、それを何度も並べる(同じ中身を参照するだけで、
+  // 時間分の配列はスクリプトでは作らない)。音声としては時間分の長さがあるため、
+  // 消灯中などでスクリプトが動かなくても、再生終了で止まる。
   function buildWav(seconds, fadeEnd) {
     if (failGenerateOnce) {
       failGenerateOnce = false;
       throw new Error('generation failure (test)');
     }
-    var totalSamples = seconds * SAMPLE_RATE;
-    var dataBytes = totalSamples * 2;
-    var buf = new ArrayBuffer(44 + dataBytes);
-    var view = new DataView(buf);
+    var cycle = buildCycle();
+    var count = Math.round(seconds / CYCLE_SEC);
+    var dataBytes = count * cycle.length * 2;
+
+    var header = new ArrayBuffer(44);
+    var view = new DataView(header);
     writeAscii(view, 0, 'RIFF');
     view.setUint32(4, 36 + dataBytes, true);
     writeAscii(view, 8, 'WAVE');
@@ -324,21 +333,23 @@
     writeAscii(view, 36, 'data');
     view.setUint32(40, dataBytes, true);
 
-    var samples = new Int16Array(buf, 44, totalSamples);
-    var cycle = buildCycle();
-    for (var off = 0; off < totalSamples; off += cycle.length) {
-      var len = Math.min(cycle.length, totalSamples - off);
-      samples.set(len === cycle.length ? cycle : cycle.subarray(0, len), off);
-    }
+    var cycleBlob = new Blob([cycle]);
+    var parts = [header];
+    for (var c = 0; c < count - 1; c++) parts.push(cycleBlob);
+
     if (fadeEnd) {
-      // タイマーありは、最後だけ静かに消える
-      var fadeLen = Math.min(totalSamples, Math.round(END_FADE_SEC * SAMPLE_RATE));
+      // タイマーありは、最後の周期の終わりだけ静かに消える
+      var last = new Int16Array(cycle);
+      var fadeLen = Math.min(last.length, Math.round(END_FADE_SEC * SAMPLE_RATE));
       for (var f = 0; f < fadeLen; f++) {
-        var pos = totalSamples - fadeLen + f;
-        samples[pos] = Math.round(samples[pos] * (1 - (f + 1) / fadeLen));
+        var pos = last.length - fadeLen + f;
+        last[pos] = Math.round(last[pos] * (1 - (f + 1) / fadeLen));
       }
+      parts.push(new Blob([last]));
+    } else {
+      parts.push(cycleBlob);
     }
-    return new Blob([buf], { type: 'audio/wav' });
+    return new Blob(parts, { type: 'audio/wav' });
   }
 
   // 用意済みの音声(タイマー設定ごとに1つ)
