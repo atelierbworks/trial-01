@@ -126,10 +126,23 @@
   var INHALE_SEC = 4;
   var EXHALE_SEC = 6;
   var CYCLE_SEC = INHALE_SEC + EXHALE_SEC; // 10秒
-  var CUE_SEC = 0.5;
-  var INHALE_FREQ = 660; // 「吸う」の合図(E5付近)
-  var EXHALE_FREQ = 440; // 「吐く」の合図(A4)
-  var CUE_GAIN = 0.4;
+
+  // ---- 波の音の調整値(ここだけ変えれば音が変わる) ----
+  // 周期内 0秒=谷(いちばん静かでこもる)、4秒=山(いちばん大きく明るい)。
+  // 0→4秒は音量(dB)と明るさが直線的に上がり、4→10秒は直線的に下がる。
+  var WAVE_SEED = 20261205;      // 乱数の種(毎回同じ波になる)
+  var WAVE_DEPTH_DB = 12;        // 谷と山の音量差(dB。明るさの変化でさらに数dB広がる)
+  var WAVE_PEAK = 0.35;          // 波形の最大値(フルスケールに対する比)
+  var CUTOFF_LOW_HZ = 350;       // 谷での明るさ(ローパスの周波数)
+  var CUTOFF_HIGH_HZ = 1600;     // 山での明るさ(ローパスの周波数)
+  var FILTER_Q = 0.8;            // ローパスの鋭さ(大きいほど音の高さ感が強い)
+  var HIGHPASS_HZ = 40;          // 低すぎる成分を除く
+  var TEXTURE_DB = 1.0;          // 波の表面の細かな揺らぎ(dB、0で無効。山と谷では0になる)
+  var TEXTURE_HZ = [0.7, 1.3];   // 揺らぎの周波数(10秒で割り切れるよう0.1Hzの倍数)
+  var SEAM_SEC = 0.5;            // 周期の端をつなぐクロスフェードの長さ(谷に置く)
+  var PREROLL_SEC = 1;           // フィルタを落ち着かせるための助走
+  var END_FADE_SEC = 0.5;        // タイマーありの終わりのフェードアウト
+
   var TIMER_CHOICES = [0, 3, 5, 10];
   var STORAGE_KEY = 'breathing-guide:v1';
 
@@ -186,32 +199,101 @@
   }
 
   // ---- 音声生成(モノラル・16bit・22,050Hz の WAV) ----
-  function renderCue(samples, offset, freq) {
-    var n = Math.round(CUE_SEC * SAMPLE_RATE);
-    var attack = 0.012 * SAMPLE_RATE;   // 立ち上がり 12ms
-    var release = 0.06 * SAMPLE_RATE;   // 終わり 60ms で 0 へ
-    var tau = 0.16 * SAMPLE_RATE;       // 減衰の時定数
-    for (var i = 0; i < n; i++) {
-      var env = Math.exp(-i / tau);
-      if (i < attack) {
-        var a = Math.sin((Math.PI / 2) * (i / attack));
-        env *= a * a;
-      }
-      if (i > n - release) {
-        var r = (n - i) / release;
-        env *= r * r;
-      }
-      var t = i / SAMPLE_RATE;
-      var w = Math.sin(2 * Math.PI * freq * t) + 0.12 * Math.sin(2 * Math.PI * 2 * freq * t);
-      var v = Math.round(env * w * CUE_GAIN / 1.12 * 32767);
-      samples[offset + i] = v;
-    }
+  // 乱数(種を固定し、毎回同じ音にする)
+  function makeRandom(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
   }
 
+  // 周期内の位置(秒)→ 波の高さ 0(谷)〜1(山)
+  function waveLevel(phase) {
+    return phase < INHALE_SEC ? phase / INHALE_SEC : 1 - (phase - INHALE_SEC) / EXHALE_SEC;
+  }
+
+  // 1周期(10秒)分の波の音。末尾から先頭へ切れ目なくつながる。
   function buildCycle() {
-    var cycle = new Int16Array(CYCLE_SEC * SAMPLE_RATE); // 0 で初期化 = 無音
-    renderCue(cycle, 0, INHALE_FREQ);
-    renderCue(cycle, INHALE_SEC * SAMPLE_RATE, EXHALE_FREQ);
+    var N = CYCLE_SEC * SAMPLE_RATE;
+    var F = Math.round(SEAM_SEC * SAMPLE_RATE);
+    var pre = Math.round(PREROLL_SEC * SAMPLE_RATE);
+    var raw = new Float32Array(N + F);
+    var rand = makeRandom(WAVE_SEED);
+
+    // ピンクノイズ(Paul Kellet の近似)の状態
+    var b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    // 1次ハイパスの状態
+    var hpA = 1 / (1 + 2 * Math.PI * HIGHPASS_HZ / SAMPLE_RATE);
+    var hpPrevX = 0, hpY = 0;
+    // 2次ローパス(状態変数フィルタ)の状態
+    var ic1 = 0, ic2 = 0;
+    var k = 1 / FILTER_Q;
+    var cutRatio = CUTOFF_HIGH_HZ / CUTOFF_LOW_HZ;
+
+    // 助走の後、N+F サンプルを途切れなく作る(位置は周期で折り返す)
+    for (var i = -pre; i < N + F; i++) {
+      var idx = ((i % N) + N) % N;
+      var phase = idx / SAMPLE_RATE;
+      var u = waveLevel(phase);
+
+      var w = rand() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179;
+      b1 = 0.99332 * b1 + w * 0.0750759;
+      b2 = 0.96900 * b2 + w * 0.1538520;
+      b3 = 0.86650 * b3 + w * 0.3104856;
+      b4 = 0.55000 * b4 + w * 0.5329522;
+      b5 = -0.7616 * b5 - w * 0.0168980;
+      var pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+      b6 = w * 0.115926;
+
+      hpY = hpA * (hpY + pink - hpPrevX);
+      hpPrevX = pink;
+
+      var fc = CUTOFF_LOW_HZ * Math.pow(cutRatio, u);
+      var g = Math.tan(Math.PI * fc / SAMPLE_RATE);
+      var a1 = 1 / (1 + g * (g + k));
+      var a2 = g * a1;
+      var a3 = g * a2;
+      var v3 = hpY - ic2;
+      var v1 = a1 * ic1 + a2 * v3;
+      var v2 = ic2 + a2 * ic1 + a3 * v3;
+      ic1 = 2 * v1 - ic1;
+      ic2 = 2 * v2 - ic2;
+
+      if (i < 0) continue;
+      var db = -WAVE_DEPTH_DB * (1 - u);
+      // 揺らぎは吸う・吐くそれぞれの途中だけにかけ、山と谷の位置をぼかさない
+      var seg = phase < INHALE_SEC ? phase / INHALE_SEC : (phase - INHALE_SEC) / EXHALE_SEC;
+      var tex = 0;
+      for (var j = 0; j < TEXTURE_HZ.length; j++) {
+        tex += Math.sin(2 * Math.PI * TEXTURE_HZ[j] * phase + j * 1.7);
+      }
+      db += TEXTURE_DB * tex * Math.sin(Math.PI * seg);
+      raw[i] = v2 * Math.pow(10, db / 20);
+    }
+
+    // 先頭 F サンプルを、周期の後ろにはみ出た続き(raw[N..N+F))と重ねる。
+    // 末尾 raw[N-1] の次が raw[N] になるため、ループの継ぎ目でも波形が続く。
+    var out = new Float32Array(N);
+    var peak = 0;
+    for (var n = 0; n < N; n++) {
+      var v = raw[n];
+      if (n < F) {
+        var x = (Math.PI / 2) * (n / F);
+        v = raw[n] * Math.sin(x) + raw[N + n] * Math.cos(x);
+      }
+      out[n] = v;
+      var av = Math.abs(v);
+      if (av > peak) peak = av;
+    }
+
+    var scale = peak > 0 ? WAVE_PEAK * 32767 / peak : 0;
+    var cycle = new Int16Array(N);
+    for (var m = 0; m < N; m++) cycle[m] = Math.round(out[m] * scale);
     return cycle;
   }
 
@@ -219,7 +301,7 @@
     for (var i = 0; i < s.length; i++) view.setUint8(pos + i, s.charCodeAt(i));
   }
 
-  function buildWav(seconds) {
+  function buildWav(seconds, fadeEnd) {
     if (failGenerateOnce) {
       failGenerateOnce = false;
       throw new Error('generation failure (test)');
@@ -248,6 +330,14 @@
       var len = Math.min(cycle.length, totalSamples - off);
       samples.set(len === cycle.length ? cycle : cycle.subarray(0, len), off);
     }
+    if (fadeEnd) {
+      // タイマーありは、最後だけ静かに消える
+      var fadeLen = Math.min(totalSamples, Math.round(END_FADE_SEC * SAMPLE_RATE));
+      for (var f = 0; f < fadeLen; f++) {
+        var pos = totalSamples - fadeLen + f;
+        samples[pos] = Math.round(samples[pos] * (1 - (f + 1) / fadeLen));
+      }
+    }
     return new Blob([buf], { type: 'audio/wav' });
   }
 
@@ -265,7 +355,7 @@
     if (prepared && prepared.timer === timer) return;
     releasePrepared();
     var seconds = timer === 0 ? CYCLE_SEC : timer * 60;
-    var blob = buildWav(seconds);
+    var blob = buildWav(seconds, timer !== 0);
     var url = URL.createObjectURL(blob);
     prepared = { timer: timer, url: url };
     audio.loop = timer === 0;
