@@ -128,21 +128,38 @@
   var CYCLE_SEC = INHALE_SEC + EXHALE_SEC; // 10秒
 
   // ---- 波の音の調整値(ここだけ変えれば音が変わる) ----
-  // 周期内 0秒=谷(いちばん静かでこもる)、4秒=山(いちばん大きく明るい)。
-  // 0→4秒は音量(dB)と明るさがなめらかに上がり、4→10秒はなめらかに下がる
-  // (円と同じ、ゆっくり始まり、ゆっくり止まる曲線)。
-  var WAVE_SEED = 20261205;      // 乱数の種(毎回同じ波になる)
-  var WAVE_DEPTH_DB = 7;         // 谷と山の音量差(dB。明るさの変化でさらに数dB広がる)
-  var WAVE_PEAK = 0.28;          // 波形の最大値(フルスケールに対する比)
-  var CUTOFF_LOW_HZ = 300;       // 谷での明るさ(ローパスの周波数)
-  var CUTOFF_HIGH_HZ = 900;      // 山での明るさ(ローパスの周波数)
-  var FILTER_Q = 0.7;            // ローパスの鋭さ(大きいほど音の高さ感が強い)
-  var HIGHPASS_HZ = 40;          // 低すぎる成分を除く
-  var TEXTURE_DB = 0.5;          // 波の表面の細かな揺らぎ(dB、0で無効。山と谷では0になる)
-  var TEXTURE_HZ = [0.7, 1.3];   // 揺らぎの周波数(10秒で割り切れるよう0.1Hzの倍数)
-  var SEAM_SEC = 0.5;            // 周期の端をつなぐクロスフェードの長さ(谷に置く)
+  // 南国の穏やかな浜辺の、波打ち際の泡の音。1周期(10秒)の流れ:
+  //   0〜4秒(吸う) :泡がわずかに膨らみ、明るくなる(寄せる)
+  //   4秒の直前    :軽い「ザザァ」(砕ける)。ここが「吐く」の切り替わり
+  //   4〜10秒(吐く):シュワシュワが静まり、こもっていく(引く)
+  //   0秒(=10秒)  :浅く広いくぼみ(谷)。引き波の下がり方をそのまま折り返して寄せ波が始まる
+  var WAVE_LOUD_DB = -30;        // いちばん大きい0.25秒の実効値(dBFS)。静かさは端末の音量で調節する
+  // 泡(寄せる・引く)
+  var FOAM_SEED = 7;             // 乱数の種(毎回同じ波になる)
+  var FOAM_HIGHPASS_HZ = 1200;   // これより低い成分を除く(低い「ゴーッ」を出さない)
+  var FOAM_BRIGHT_LOW_HZ = 2500; // 谷での明るさ(高い側を削る位置)
+  var FOAM_BRIGHT_TOP_HZ = 3000; // 山での明るさ。上げすぎると「一生懸命吸う」感じになる
+  var FOAM_DEPTH_DB = 3;         // 寄せ引きの音量差。大きいと荒れた海に聞こえる
+  var FOAM_SOFT_LIMIT = 1.5;     // 突き出た粒(プチプチ)を、実効値の何倍で丸めるか
+  var WOBBLE_DB = 0.8;           // 1周期の中の小さなゆらぎ(山と谷では0)
+  var WOBBLE_HZ = [0.7, 1.3];    // ゆらぎの周波数(10秒で周期が閉じるよう0.1Hzの倍数)
+  // 砕ける「ザザァ」(吐くの切り替わり)
+  var BREAK_SEED = 19;
+  var BREAK_HIGHPASS_HZ = 1800;  // 低い側を削って軽くする(「ドサッ」と重くしない)
+  var BREAK_LOWPASS_HZ = 5500;
+  var BREAK_GAIN = 0.75;         // 強さ(泡の寄せきりに対して)。強いと岩場に聞こえる
+  var BREAK_RISE_SEC = 0.25;     // 4秒の手前から立ち上がる長さ
+  var BREAK_FALL_SEC = 1.2;      // 引いていく長さ(ほぼ消えるまで)
+  // 谷(引き→寄せの切り替わり、吸うの0秒)
+  var DIP_DB = -3;               // くぼみの深さ。深い・短いと区切れて聞こえる
+  var DIP_SEC = 1.5;             // 静まる長さと戻る長さ(左右対称)
+  // 周期の端・作り始め
+  var SEAM_SEC = 0.5;            // ノイズの周期の端をつなぐクロスフェードの長さ
   var PREROLL_SEC = 1;           // フィルタを落ち着かせるための助走
-  var END_FADE_SEC = 0.5;        // タイマーありの終わりのフェードアウト
+  // タイマーありの終わり方(最後の周期だけ)
+  var END_FADE_SEC = 2;          // 最後の2秒で静かに消す
+  var END_DIP_DB = -10;          // さらに最後の0.6秒を深く沈める
+  var END_DIP_SEC = 0.6;
 
   var TIMER_CHOICES = [0, 3, 5, 10];
   var STORAGE_KEY = 'breathing-guide:v1';
@@ -212,92 +229,134 @@
     };
   }
 
-  // 周期内の位置(秒)→ 波の高さ 0(谷)〜1(山)
+  // 周期内の位置(秒)→ 寄せ引きの高さ 0(谷)〜1(山)。ゆっくり始まり、ゆっくり止まる
   function waveLevel(phase) {
     return phase < INHALE_SEC
       ? 0.5 - 0.5 * Math.cos(Math.PI * phase / INHALE_SEC)
       : 0.5 + 0.5 * Math.cos(Math.PI * (phase - INHALE_SEC) / EXHALE_SEC);
   }
 
-  // 1周期(10秒)分の波の音。末尾から先頭へ切れ目なくつながる。
-  function buildCycle() {
-    var N = CYCLE_SEC * SAMPLE_RATE;
-    var F = Math.round(SEAM_SEC * SAMPLE_RATE);
+  // 帯域を絞ったノイズを、1周期+つなぎ分(N+F サンプル)作る。
+  // 明るさ(高い側を削る位置)は、周期内の位置ごとに brightAt(phase) で決める。
+  function makeNoiseBand(seed, highpassHz, brightAt, N, F) {
+    var rand = makeRandom(seed);
     var pre = Math.round(PREROLL_SEC * SAMPLE_RATE);
-    var raw = new Float32Array(N + F);
-    var rand = makeRandom(WAVE_SEED);
-
-    // ピンクノイズ(Paul Kellet の近似)の状態
-    var b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    // 1次ハイパスの状態
-    var hpA = 1 / (1 + 2 * Math.PI * HIGHPASS_HZ / SAMPLE_RATE);
-    var hpPrevX = 0, hpY = 0;
-    // 2次ローパス(状態変数フィルタ)の状態
-    var ic1 = 0, ic2 = 0;
-    var k = 1 / FILTER_Q;
-    var cutRatio = CUTOFF_HIGH_HZ / CUTOFF_LOW_HZ;
-
-    // 助走の後、N+F サンプルを途切れなく作る(位置は周期で折り返す)
+    var out = new Float64Array(N + F);
+    var hpA = 1 / (1 + 2 * Math.PI * highpassHz / SAMPLE_RATE);
+    var hpPrevX = 0, hpY = 0, lp1 = 0, lp2 = 0;
     for (var i = -pre; i < N + F; i++) {
-      var idx = ((i % N) + N) % N;
-      var phase = idx / SAMPLE_RATE;
-      var u = waveLevel(phase);
-
+      var phase = (((i % N) + N) % N) / SAMPLE_RATE;
       var w = rand() * 2 - 1;
-      b0 = 0.99886 * b0 + w * 0.0555179;
-      b1 = 0.99332 * b1 + w * 0.0750759;
-      b2 = 0.96900 * b2 + w * 0.1538520;
-      b3 = 0.86650 * b3 + w * 0.3104856;
-      b4 = 0.55000 * b4 + w * 0.5329522;
-      b5 = -0.7616 * b5 - w * 0.0168980;
-      var pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
-      b6 = w * 0.115926;
-
-      hpY = hpA * (hpY + pink - hpPrevX);
-      hpPrevX = pink;
-
-      var fc = CUTOFF_LOW_HZ * Math.pow(cutRatio, u);
-      var g = Math.tan(Math.PI * fc / SAMPLE_RATE);
-      var a1 = 1 / (1 + g * (g + k));
-      var a2 = g * a1;
-      var a3 = g * a2;
-      var v3 = hpY - ic2;
-      var v1 = a1 * ic1 + a2 * v3;
-      var v2 = ic2 + a2 * ic1 + a3 * v3;
-      ic1 = 2 * v1 - ic1;
-      ic2 = 2 * v2 - ic2;
-
-      if (i < 0) continue;
-      var db = -WAVE_DEPTH_DB * (1 - u);
-      // 揺らぎは吸う・吐くそれぞれの途中だけにかけ、山と谷の位置をぼかさない
-      var seg = phase < INHALE_SEC ? phase / INHALE_SEC : (phase - INHALE_SEC) / EXHALE_SEC;
-      var tex = 0;
-      for (var j = 0; j < TEXTURE_HZ.length; j++) {
-        tex += Math.sin(2 * Math.PI * TEXTURE_HZ[j] * phase + j * 1.7);
-      }
-      db += TEXTURE_DB * tex * Math.sin(Math.PI * seg);
-      raw[i] = v2 * Math.pow(10, db / 20);
+      hpY = hpA * (hpY + w - hpPrevX);
+      hpPrevX = w;
+      var a = 1 - Math.exp(-2 * Math.PI * brightAt(phase) / SAMPLE_RATE);
+      lp1 += a * (hpY - lp1);
+      lp2 += a * (lp1 - lp2);
+      if (i >= 0) out[i] = lp2;
     }
-
-    // 先頭 F サンプルを、周期の後ろにはみ出た続き(raw[N..N+F))と重ねる。
-    // 末尾 raw[N-1] の次が raw[N] になるため、ループの継ぎ目でも波形が続く。
-    var out = new Float32Array(N);
-    var peak = 0;
+    // 大きさをそろえ、突き出た粒を丸める
+    var e = 0;
+    for (var j = 0; j < out.length; j++) e += out[j] * out[j];
+    var rms = Math.sqrt(e / out.length) || 1;
+    for (var k = 0; k < out.length; k++) {
+      out[k] = FOAM_SOFT_LIMIT * Math.tanh(out[k] / rms / FOAM_SOFT_LIMIT);
+    }
+    // 先頭 F サンプルを、周期の後ろにはみ出た続きと重ねる(ループの継ぎ目で波形が続く)
+    var cyc = new Float64Array(N);
     for (var n = 0; n < N; n++) {
-      var v = raw[n];
+      cyc[n] = out[n];
       if (n < F) {
         var x = (Math.PI / 2) * (n / F);
-        v = raw[n] * Math.sin(x) + raw[N + n] * Math.cos(x);
+        cyc[n] = out[n] * Math.sin(x) + out[N + n] * Math.cos(x);
       }
-      out[n] = v;
-      var av = Math.abs(v);
-      if (av > peak) peak = av;
+    }
+    return cyc;
+  }
+
+  // 砕ける「ザザァ」の大きさの形(4秒の手前で立ち上がり、引いていく)
+  function breakEnvelope(phase) {
+    var d = phase - INHALE_SEC;
+    if (d < -BREAK_RISE_SEC) return 0;
+    if (d < 0) {
+      var r = Math.sin((Math.PI / 2) * (d + BREAK_RISE_SEC) / BREAK_RISE_SEC);
+      return r * r;
+    }
+    return Math.exp(-d / (BREAK_FALL_SEC / 3));
+  }
+
+  // 谷のくぼみ(0秒を中心に左右対称。1 = くぼみなし)
+  function dipGain(phase) {
+    var floor = Math.pow(10, DIP_DB / 20);
+    var k = 1;
+    if (phase >= CYCLE_SEC - DIP_SEC) {
+      var c = Math.cos((Math.PI / 2) * (phase - (CYCLE_SEC - DIP_SEC)) / DIP_SEC);
+      k = c * c;
+    } else if (phase < DIP_SEC) {
+      var s2 = Math.sin((Math.PI / 2) * phase / DIP_SEC);
+      k = s2 * s2;
+    }
+    return floor + (1 - floor) * k;
+  }
+
+  // 小さなゆらぎ(dB)。吸う・吐くそれぞれの途中だけにかける
+  function wobbleDb(phase) {
+    var seg = phase < INHALE_SEC ? phase / INHALE_SEC : (phase - INHALE_SEC) / EXHALE_SEC;
+    return WOBBLE_DB * Math.sin(Math.PI * seg) *
+      (0.6 * Math.sin(2 * Math.PI * WOBBLE_HZ[0] * phase + 0.4) +
+       0.4 * Math.sin(2 * Math.PI * WOBBLE_HZ[1] * phase + 2.1));
+  }
+
+  // 1周期(10秒)分の波の音(16bit)。末尾から先頭へ切れ目なくつながる。
+  // 2つ目の戻り値は、タイマーありの最後に使う「終わり方つき」の1周期。
+  function buildCycles() {
+    var N = CYCLE_SEC * SAMPLE_RATE;
+    var F = Math.round(SEAM_SEC * SAMPLE_RATE);
+    var brightRatio = FOAM_BRIGHT_TOP_HZ / FOAM_BRIGHT_LOW_HZ;
+    var foam = makeNoiseBand(FOAM_SEED, FOAM_HIGHPASS_HZ, function (phase) {
+      return FOAM_BRIGHT_LOW_HZ * Math.pow(brightRatio, waveLevel(phase));
+    }, N, F);
+    var brk = makeNoiseBand(BREAK_SEED, BREAK_HIGHPASS_HZ, function () {
+      return BREAK_LOWPASS_HZ;
+    }, N, F);
+
+    var mix = new Float64Array(N);
+    for (var i = 0; i < N; i++) {
+      var phase = i / SAMPLE_RATE;
+      var db = -FOAM_DEPTH_DB * (1 - waveLevel(phase)) + wobbleDb(phase);
+      var v = foam[i] * Math.pow(10, db / 20) + brk[i] * BREAK_GAIN * breakEnvelope(phase);
+      mix[i] = v * dipGain(phase);
     }
 
-    var scale = peak > 0 ? WAVE_PEAK * 32767 / peak : 0;
+    // いちばん大きい0.25秒の実効値を WAVE_LOUD_DB にそろえる
+    var win = Math.round(0.25 * SAMPLE_RATE), loud = 0;
+    for (var s0 = 0; s0 + win <= N; s0 += win) {
+      var e = 0;
+      for (var j = s0; j < s0 + win; j++) e += mix[j] * mix[j];
+      loud = Math.max(loud, Math.sqrt(e / win));
+    }
+    var gain = loud > 0 ? Math.pow(10, WAVE_LOUD_DB / 20) * 32767 / loud : 0;
+
     var cycle = new Int16Array(N);
-    for (var m = 0; m < N; m++) cycle[m] = Math.round(out[m] * scale);
-    return cycle;
+    var last = new Int16Array(N);
+    var fadeLen = Math.round(END_FADE_SEC * SAMPLE_RATE);
+    var dipLen = Math.round(END_DIP_SEC * SAMPLE_RATE);
+    var endFloor = Math.pow(10, END_DIP_DB / 20);
+    for (var m = 0; m < N; m++) {
+      var val = mix[m] * gain;
+      cycle[m] = Math.max(-32768, Math.min(32767, Math.round(val)));
+      // 終わり方:最後の2秒で消し、さらに最後の0.6秒を沈める
+      var left = N - m; // 終わりまでの残りサンプル数
+      if (left <= fadeLen) {
+        var fs = Math.sin((Math.PI / 2) * (left - 1) / fadeLen);
+        val *= fs * fs;
+      }
+      if (left <= dipLen) {
+        var ds = Math.sin((Math.PI / 2) * (left - 1) / dipLen);
+        val *= endFloor + (1 - endFloor) * ds * ds;
+      }
+      last[m] = Math.max(-32768, Math.min(32767, Math.round(val)));
+    }
+    return { cycle: cycle, last: last };
   }
 
   function writeAscii(view, pos, s) {
@@ -313,7 +372,8 @@
       failGenerateOnce = false;
       throw new Error('generation failure (test)');
     }
-    var cycle = buildCycle();
+    var cycles = buildCycles();
+    var cycle = cycles.cycle;
     var count = Math.round(seconds / CYCLE_SEC);
     var dataBytes = count * cycle.length * 2;
 
@@ -337,18 +397,8 @@
     var parts = [header];
     for (var c = 0; c < count - 1; c++) parts.push(cycleBlob);
 
-    if (fadeEnd) {
-      // タイマーありは、最後の周期の終わりだけ静かに消える
-      var last = new Int16Array(cycle);
-      var fadeLen = Math.min(last.length, Math.round(END_FADE_SEC * SAMPLE_RATE));
-      for (var f = 0; f < fadeLen; f++) {
-        var pos = last.length - fadeLen + f;
-        last[pos] = Math.round(last[pos] * (1 - (f + 1) / fadeLen));
-      }
-      parts.push(new Blob([last]));
-    } else {
-      parts.push(cycleBlob);
-    }
+    // タイマーありは、最後の周期だけ「終わり方つき」にして静かに消える
+    parts.push(fadeEnd ? new Blob([cycles.last]) : cycleBlob);
     return new Blob(parts, { type: 'audio/wav' });
   }
 
