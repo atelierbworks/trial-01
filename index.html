@@ -211,7 +211,9 @@
   var EXHALE_CURVE = 'slowEnd';    // 吐く:円が縮み、終わりに近づくほどゆっくりになる
   var SLOW_END_POWER = 1.6;        // 'slowEnd' の、終わりのゆっくりさ(1 で easeInOut と同じ。大きいほど終わりがゆっくり)
   var DECAY_RATE = 3;              // 'decay' の減り方(大きいほど、最初に大きく動く)
-  var REST_SWELL = 0.02;           // 一息の間に、円がごく小さく1回ふくらんで戻る量(拡大率)
+  // 一息の間の円:'settle'(吐くの縮みが、気づかないほどゆっくり続いて、一息の終わりに最小で止まる)、
+  //   'still'(吐くの終わりで最小になり、一息の間は止まったまま)
+  var REST_MOTION = 'settle';
 
   // ---- 「吸う」「吐く」の文字 ----
   // 使用中は画面に出さない(読み上げ用には残す)。ズレの測定のときだけ、URL に ?label=1 を付けて出す。
@@ -467,14 +469,13 @@
       if (phase < INHALE_SEC) {
         scale = SCALE_MIN + (SCALE_MAX - SCALE_MIN) * curve(INHALE_CURVE, phase / INHALE_SEC);
         text = '吸う';
-      } else if (phase < INHALE_SEC + EXHALE_SEC) {
-        scale = SCALE_MAX - (SCALE_MAX - SCALE_MIN) * curve(EXHALE_CURVE, (phase - INHALE_SEC) / EXHALE_SEC);
-        text = '吐く';
       } else {
-        // 一息:円は最小のまま、ごく小さく1回ふくらんで戻る(完全には止めない)。文字はなし
-        var r = Math.sin(Math.PI * (phase - INHALE_SEC - EXHALE_SEC) / REST_SEC);
-        scale = SCALE_MIN + REST_SWELL * r * r;
-        text = '';
+        // 吐く・一息:円が縮む。'settle' では吐くと一息を通して1本の曲線で縮め、'still' では吐くの間だけで縮める
+        var shrinkSec = REST_MOTION === 'settle' ? EXHALE_SEC + REST_SEC : EXHALE_SEC;
+        var x = Math.min(1, (phase - INHALE_SEC) / shrinkSec);
+        scale = SCALE_MAX - (SCALE_MAX - SCALE_MIN) * curve(EXHALE_CURVE, x);
+        // 文字は吐くの間だけ。一息の間は、何も読み上げない
+        text = phase < INHALE_SEC + EXHALE_SEC ? '吐く' : '';
       }
       if (state === 'paused') text = '';
       if (settings.timer > 0 && prepared && prepared.timer > 0) {
@@ -482,13 +483,13 @@
         remain = '残り ' + formatRemaining(left);
       }
     } else if (state === 'preparing') {
-      text = '準備中';
+      text = '準備中'; // 読み上げ用だけ(画面に出すと、ちらつきに見えるため)
     }
 
     circle.style.transform = 'scale(' + scale.toFixed(4) + ')';
     if (label.textContent !== text) label.textContent = text;
-    // 「吸う」「吐く」は、?label=1 のときだけ画面に出す(それ以外は読み上げ用にだけ残す)。「準備中」は出す
-    var hideLabel = !SHOW_LABEL && (text === '吸う' || text === '吐く');
+    // 「吸う」「吐く」は、?label=1 のときだけ画面に出す(それ以外は読み上げ用にだけ残す)。「準備中」は画面に出さない
+    var hideLabel = text === '準備中' || (!SHOW_LABEL && (text === '吸う' || text === '吐く'));
     if (label.classList.contains('visually-hidden') !== hideLabel) label.classList.toggle('visually-hidden', hideLabel);
     if (remainingEl.textContent !== remain) remainingEl.textContent = remain;
   }
