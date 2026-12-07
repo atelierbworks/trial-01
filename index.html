@@ -126,20 +126,23 @@
   'use strict';
 
   // ---- 呼吸の型(仕様書 4. 音) ----
-  // 1周期 = 吸う + 吐く。10秒(吸う5秒・吐く5秒)にするときは、5 と 5 に変えるだけでよい。
-  var INHALE_SEC = 6;
-  var EXHALE_SEC = 6;
-  var CYCLE_SEC = INHALE_SEC + EXHALE_SEC; // 12秒
+  // 1周期12秒を、黄金比(吸う:吐く = 1:1.618…)で分ける。吸う約4.58秒、吐く約7.42秒。
+  // 別の型にするときは、CYCLE_SEC と INHALE_SEC を書き換える(例:吸う5秒・吐く5秒なら 10 と 5)。
+  // CYCLE_SEC は、タイマー(分)を割り切れる長さにする(10秒、12秒など)。
+  var GOLDEN_RATIO = (1 + Math.sqrt(5)) / 2;
+  var CYCLE_SEC = 12;
+  var INHALE_SEC = CYCLE_SEC / (1 + GOLDEN_RATIO); // 約4.584秒
+  var EXHALE_SEC = CYCLE_SEC - INHALE_SEC;         // 約7.416秒
 
   // ---- 音の調整値(ここだけ変えれば音が変わる) ----
   // 低めのガムラン調。バチで、金属の鍵盤を1回たたく音。
   //   吸うの頭:レ のスレンドロ「1つ飛ばし」上(約194Hz)を鳴らし、余韻を自然に減衰させて、吸うの終わり1秒前に消える → 1秒無音
   //   吐くの頭:レ(147Hz)を鳴らし、同じように消える → 1秒無音
+  // 吸う音と吐く音は鳴る長さが違うが、最後の RELEASE_SEC 秒は、同じ大きさ・同じ曲線で消える。
   // 揺らぎ(ガムランの「うなり」)は2種類。
   //   基音:ごく弱く、ゆっくり。強いとスマホで「ハウリング」に、なくすと「鐘」に聞こえる
   //   金属らしい成分:強めに、やや速く(1秒に3.5〜4回)。「シャーン」というきらめき。
   //   速すぎる(1秒に5〜6回)と、スマホでは弦のビブラート(琵琶のよう)に聞こえやすい
-  // 吸う・吐くの長さが同じなら、終わりの減衰の長さと曲線も同じになる(減り方は鳴る長さから決まる)。
   var SAMPLE_RATE = 22050;
   var TONE_LOUD_DB = -30;          // いちばん大きい0.25秒の実効値(dBFS)。静かさは端末の音量で調節する
   var EXHALE_HZ = 147;             // レ(吐く)
@@ -150,14 +153,17 @@
   //   揺らぎは、その成分を「揺らぎの速さ」だけずらしたもう1本を重ねて作る(0 = 揺らさない)。
   //   2倍:スマホのスピーカーで基音が出なくても、高さがわかる手がかり(強いとピアノのように聞こえる)
   //   2.76倍・5.4倍:金属らしい、ずれた成分
-  // 時定数は、鳴る長さに合わせて、下の DECAY_DB で一律に縮める。
+  // 時定数は、鳴る長さに合わせて一律に縮める(基音が、消え始めで RELEASE_DB に届く速さ)。
   var BAR_MODES = [
     [1,    1.00, 3.0, 0.15, 1.2],
     [2,    0.15, 1.5, 0,    0],
     [2.76, 0.35, 1.0, 0.8,  3.5],
     [5.4,  0.12, 0.4, 0.8,  4]
   ];
-  var DECAY_DB = -30;              // 鳴る長さの終わりで、基音がこの大きさ(たたいた直後比)まで減る
+  // 終わりの消え方(吸う・吐くで同じ)。RELEASE_SEC は、いちばん短い音(吸う 約3.58秒)より短くする。
+  var RELEASE_SEC = 1.5;           // 消え始めから鳴り終わりまでの長さ
+  var RELEASE_DB = -19;            // 消え始めの基音の大きさ(たたいた直後比)
+  var RELEASE_TAU = 1.16;          // 消え始めからの減り方(時定数、秒)
   var MALLET_SEC = 0.015;          // たたいた瞬間の立ち上がり。速い(0.006秒)と緊張感、遅い(0.03秒以上)と木琴のように聞こえる
   var THOCK_LEVEL = 0.05;          // バチが当たる「こつ」(帯域を絞った、ごく短いノイズ)の大きさ。強いと緊張感が出る
   var THOCK_SEC = 0.02;            // 「こつ」の減衰の時定数(0.08秒で打ち切る)
@@ -236,7 +242,10 @@
   // 各揺らぎは、鳴り終わりでちょうど谷(しぼむところ)に来るようにそろえ、終わりが「ぶつっ」と切れないようにする。
   function addStrike(out, at, freq, dur) {
     var len = Math.round(dur * SAMPLE_RATE);
-    var k = Math.min(1, (dur / (-DECAY_DB / 20 * Math.LN10)) / BAR_MODES[0][2]);
+    var hold = dur - RELEASE_SEC;                                  // 消え始めまで
+    var tauF = hold / (-RELEASE_DB / 20 * Math.LN10);              // 基音が消え始めで RELEASE_DB に届く速さ
+    var k = tauF / BAR_MODES[0][2];                                // ほかの成分も同じ割合で
+    var relStart = Math.pow(10, RELEASE_DB / 20);
     var fadeLen = END_FADE_SEC * SAMPLE_RATE;
     var rand = makeRandom(THOCK_SEED);
     var lpA = 1 - Math.exp(-2 * Math.PI * 2000 / SAMPLE_RATE);
@@ -247,7 +256,10 @@
       for (var m = 0; m < BAR_MODES.length; m++) {
         var mode = BAR_MODES[m];
         var fr = freq * mode[0], tau = mode[2] * k, oLevel = mode[3], oHz = mode[4];
-        var e = mode[1] * Math.exp(-t / tau);
+        var e = m === 0
+          ? (t < hold ? Math.exp(-t / tauF) : relStart * Math.exp(-(t - hold) / RELEASE_TAU))
+          : Math.exp(-t / tau);
+        e *= mode[1];
         v += e * Math.sin(2 * Math.PI * fr * t);
         if (oLevel) v += oLevel * e * Math.sin(2 * Math.PI * (fr + oHz) * t + Math.PI - 2 * Math.PI * oHz * dur);
       }
@@ -277,7 +289,7 @@
     var N = CYCLE_SEC * SAMPLE_RATE;
     var mix = new Float64Array(N);
     addStrike(mix, 0, INHALE_HZ, INHALE_SEC - REST_SEC);
-    addStrike(mix, INHALE_SEC * SAMPLE_RATE, EXHALE_HZ, EXHALE_SEC - REST_SEC);
+    addStrike(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_SEC - REST_SEC);
 
     // いちばん大きい0.25秒の実効値(0.05秒ずつずらして探す)を TONE_LOUD_DB にそろえる
     var win = Math.round(0.25 * SAMPLE_RATE), step = Math.round(0.05 * SAMPLE_RATE), loud = 0;
@@ -559,13 +571,18 @@
   // ---- Media Session(非対応なら省く) ----
   var ms = ('mediaSession' in navigator) ? navigator.mediaSession : null;
 
+  // 秒数の表示(整数ならそのまま、半端なら「約」をつけて小数1桁)
+  function secLabel(sec) {
+    return sec === Math.round(sec) ? String(sec) : '約' + sec.toFixed(1);
+  }
+
   function setupMediaSession() {
     if (!ms) return;
     try {
       if (typeof window.MediaMetadata === 'function') {
         ms.metadata = new window.MediaMetadata({
           title: '呼吸ガイド',
-          artist: '吸う' + INHALE_SEC + '秒・吐く' + EXHALE_SEC + '秒'
+          artist: '吸う' + secLabel(INHALE_SEC) + '秒・吐く' + secLabel(EXHALE_SEC) + '秒'
         });
       }
     } catch (e) {}
