@@ -135,21 +135,27 @@
   // 低めのガムラン調。バチで、金属の鍵盤を1回たたく音。
   //   吸うの頭:ソ を鳴らし、余韻を自然に減衰させて、吸うの終わり1秒前に消える → 1秒無音
   //   吐くの頭:ソ の4度下の レ を鳴らし、同じように消える → 1秒無音
-  // スマホのスピーカーで「ハウリング」に聞こえないよう、揺らぎは弱く、混じりけのない音(サイン波だけ)にはしない。
+  // 揺らぎ(ガムランの「うなり」)は2種類。
+  //   基音:ごく弱く、ゆっくり。強いとスマホで「ハウリング」に、なくすと「鐘」に聞こえる
+  //   金属らしい成分:強めに、速く(1秒に5〜6回)。「シャーン」というきらめき
   // 吸う・吐くの長さが同じなら、終わりの減衰の長さと曲線も同じになる(減り方は鳴る長さから決まる)。
   var SAMPLE_RATE = 22050;
   var TONE_LOUD_DB = -30;          // いちばん大きい0.25秒の実効値(dBFS)。静かさは端末の音量で調節する
   var INHALE_HZ = 196;             // ソ(吸う)
   var EXHALE_HZ = INHALE_HZ * 3 / 4; // レ(吐く)= ソの純正4度下、147Hz
   var REST_SEC = 1;                // 吸う・吐くそれぞれの終わりの無音
-  // 鍵盤の響き:[周波数比, 大きさ, 減衰の時定数(秒)]。
-  //   2倍・3倍:スマホのスピーカーで基音が出なくても、高さがわかる手がかり
-  //   2.76倍・5.4倍:金属らしい、ずれた成分(長く残しすぎると「鐘」に聞こえる)
+  // 鍵盤の響き:[周波数比, 大きさ, 減衰の時定数(秒), 揺らぎの強さ, 揺らぎの速さ(Hz)]。
+  //   揺らぎは、その成分を「揺らぎの速さ」だけずらしたもう1本を重ねて作る(0 = 揺らさない)。
+  //   2倍:スマホのスピーカーで基音が出なくても、高さがわかる手がかり(強いとピアノのように聞こえる)
+  //   2.76倍・5.4倍:金属らしい、ずれた成分
   // 時定数は、鳴る長さに合わせて、下の DECAY_DB で一律に縮める。
-  var BAR_MODES = [[1, 1.0, 3.0], [2, 0.30, 1.5], [3, 0.12, 0.8], [2.76, 0.20, 0.6], [5.4, 0.06, 0.2]];
+  var BAR_MODES = [
+    [1,    1.00, 3.0, 0.15, 1.2],
+    [2,    0.15, 1.5, 0,    0],
+    [2.76, 0.35, 1.0, 0.8,  5],
+    [5.4,  0.12, 0.4, 0.8,  6]
+  ];
   var DECAY_DB = -30;              // 鳴る長さの終わりで、基音がこの大きさ(たたいた直後比)まで減る
-  var OMBAK_HZ = 1.2;              // 少しずらした2枚目の音との、ゆっくりした揺らぎ(ガムランの「うなり」)
-  var OMBAK_LEVEL = 0.2;           // 強いと「うわん、うわん」とハウリングのように聞こえる(0.2 で約±2dB)
   var MALLET_SEC = 0.006;          // たたいた瞬間の立ち上がり
   var THOCK_LEVEL = 0.10;          // バチが当たる「こつ」(帯域を絞った、ごく短いノイズ)の大きさ
   var THOCK_SEC = 0.02;            // 「こつ」の減衰の時定数(0.08秒で打ち切る)
@@ -225,11 +231,10 @@
   }
 
   // 1回たたいた音(長さ dur 秒)を out の at サンプル目から足す。
-  // 揺らぎは、鳴り終わりでちょうど谷(しぼむところ)に来るようにそろえ、終わりが「ぶつっ」と切れないようにする。
+  // 各揺らぎは、鳴り終わりでちょうど谷(しぼむところ)に来るようにそろえ、終わりが「ぶつっ」と切れないようにする。
   function addStrike(out, at, freq, dur) {
     var len = Math.round(dur * SAMPLE_RATE);
     var k = Math.min(1, (dur / (-DECAY_DB / 20 * Math.LN10)) / BAR_MODES[0][2]);
-    var ombakPhase = Math.PI - 2 * Math.PI * OMBAK_HZ * dur;
     var fadeLen = END_FADE_SEC * SAMPLE_RATE;
     var rand = makeRandom(THOCK_SEED);
     var lpA = 1 - Math.exp(-2 * Math.PI * 2000 / SAMPLE_RATE);
@@ -238,10 +243,11 @@
       var t = i / SAMPLE_RATE;
       var v = 0;
       for (var m = 0; m < BAR_MODES.length; m++) {
-        var r = BAR_MODES[m][0], amp = BAR_MODES[m][1], tau = BAR_MODES[m][2] * k;
-        var e = amp * Math.exp(-t / tau);
-        v += e * Math.sin(2 * Math.PI * freq * r * t);
-        if (m === 0) v += OMBAK_LEVEL * e * Math.sin(2 * Math.PI * (freq + OMBAK_HZ) * t + ombakPhase);
+        var mode = BAR_MODES[m];
+        var fr = freq * mode[0], tau = mode[2] * k, oLevel = mode[3], oHz = mode[4];
+        var e = mode[1] * Math.exp(-t / tau);
+        v += e * Math.sin(2 * Math.PI * fr * t);
+        if (oLevel) v += oLevel * e * Math.sin(2 * Math.PI * (fr + oHz) * t + Math.PI - 2 * Math.PI * oHz * dur);
       }
       if (t < THOCK_SEC * 4) {
         // 低い側を削り(ハイパス)、2000Hz より上を落とす(ローパス2段)
