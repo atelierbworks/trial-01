@@ -92,6 +92,25 @@
   }
   button.primary { border-color: var(--accent); }
   select { padding-right: 14px; }
+  #hint {
+    min-height: 1.5em;
+    color: var(--muted);
+    font-size: 15px;
+    text-align: center;
+    margin-bottom: 8px;
+  }
+  /* 画面には出さず、読み上げだけに使う */
+  .visually-hidden {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -100,6 +119,7 @@
     <div id="circle"></div>
     <div id="label" aria-live="polite"></div>
   </div>
+  <div id="hint">円が広がったら吸い、縮んだら吐きます</div>
   <div id="remaining"></div>
   <div id="message" role="alert"></div>
   <div id="controls">
@@ -126,18 +146,27 @@
   'use strict';
 
   // ---- 呼吸の型(仕様書 4. 音) ----
-  // 1周期12秒を、黄金比(吸う:吐く = 1:1.618…)で分ける。吸う約4.58秒、吐く約7.42秒。
-  // 別の型にするときは、CYCLE_SEC と INHALE_SEC を書き換える(例:吸う5秒・吐く5秒なら 10 と 5)。
-  // CYCLE_SEC は、タイマー(分)を割り切れる長さにする(10秒、12秒など)。
+  // 1周期 = 吸う音 + 吸い終わりの無音 + 吐く音 + 一息(吐き終わりの無音)。
+  // 今の型:1周期12秒。一息2秒を除いた10秒を、黄金比(吸う:吐く = 1:1.618…)で分ける。
+  //   吸う 約3.82秒 → 吐く 約6.18秒 → 一息 2秒。吸い終わりの後には、無音を置かない。
+  // 別の型の例(前の型):CYCLE_SEC 12、INHALE_TONE_SEC 5、REST_AFTER_INHALE_SEC 1、
+  //   EXHALE_TONE_SEC 5、REST_AFTER_EXHALE_SEC 1。
+  // 4つの合計を CYCLE_SEC にそろえる。CYCLE_SEC は、タイマー(分)を割り切れる長さにする(10秒、12秒など)。
   var GOLDEN_RATIO = (1 + Math.sqrt(5)) / 2;
   var CYCLE_SEC = 12;
-  var INHALE_SEC = CYCLE_SEC / (1 + GOLDEN_RATIO); // 約4.584秒
-  var EXHALE_SEC = CYCLE_SEC - INHALE_SEC;         // 約7.416秒
+  var REST_AFTER_INHALE_SEC = 0;   // 吸い終わりの無音(息を止める合図に読めないよう、今は置かない)
+  var REST_AFTER_EXHALE_SEC = 2;   // 一息(吐き終わりの無音)
+  var INHALE_TONE_SEC = (CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC) / (1 + GOLDEN_RATIO); // 約3.820秒
+  var EXHALE_TONE_SEC = CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC - INHALE_TONE_SEC;      // 約6.180秒
+  // 画面の区切り:吸う(円が広がる)= 吸う音 + 吸い終わりの無音、吐く(円が縮む)= 吐く音、一息(円は最小)
+  var INHALE_SEC = INHALE_TONE_SEC + REST_AFTER_INHALE_SEC;
+  var EXHALE_SEC = EXHALE_TONE_SEC;
+  var REST_SEC = REST_AFTER_EXHALE_SEC;
 
   // ---- 音の調整値(ここだけ変えれば音が変わる) ----
   // 低めのガムラン調。バチで、金属の鍵盤を1回たたく音。
-  //   吸うの頭:レ のスレンドロ「1つ飛ばし」上(約194Hz)を鳴らし、余韻を自然に減衰させて、吸うの終わり1秒前に消える → 1秒無音
-  //   吐くの頭:レ(147Hz)を鳴らし、同じように消える → 1秒無音
+  //   吸うの頭:レ のスレンドロ「1つ飛ばし」上(約194Hz)を鳴らし、余韻を自然に減衰させて、吸う音の長さで消える
+  //   吐くの頭:レ(147Hz)を鳴らし、同じように、吐く音の長さで消える → 一息(無音)
   // 吸う音と吐く音は鳴る長さが違うが、最後の RELEASE_SEC 秒は、同じ大きさ・同じ曲線で消える。
   // 揺らぎ(ガムランの「うなり」)は2種類。
   //   基音:ごく弱く、ゆっくり。強いとスマホで「ハウリング」に、なくすと「鐘」に聞こえる
@@ -148,7 +177,6 @@
   var EXHALE_HZ = 147;             // レ(吐く)
   var INTERVAL_CENTS = 480;        // 吸うと吐くの音程。スレンドロ(ガムランの音階)の「1つ飛ばし」の代表値(100セント = 半音)
   var INHALE_HZ = EXHALE_HZ * Math.pow(2, INTERVAL_CENTS / 1200); // 吸う、約194.0Hz
-  var REST_SEC = 1;                // 吸う・吐くそれぞれの終わりの無音
   // 鍵盤の響き:[周波数比, 大きさ, 減衰の時定数(秒), 揺らぎの強さ, 揺らぎの速さ(Hz)]。
   //   揺らぎは、その成分を「揺らぎの速さ」だけずらしたもう1本を重ねて作る(0 = 揺らさない)。
   //   2倍:スマホのスピーカーで基音が出なくても、高さがわかる手がかり(強いとピアノのように聞こえる)
@@ -160,7 +188,7 @@
     [2.76, 0.35, 1.0, 0.8,  3.5],
     [5.4,  0.12, 0.4, 0.8,  4]
   ];
-  // 終わりの消え方(吸う・吐くで同じ)。RELEASE_SEC は、いちばん短い音(吸う 約3.58秒)より短くする。
+  // 終わりの消え方(吸う・吐くで同じ)。RELEASE_SEC は、いちばん短い音(吸う 約3.82秒)より短くする。
   var RELEASE_SEC = 1.5;           // 消え始めから鳴り終わりまでの長さ
   var RELEASE_DB = -19;            // 消え始めの基音の大きさ(たたいた直後比)
   var RELEASE_TAU = 1.16;          // 消え始めからの減り方(時定数、秒)
@@ -173,9 +201,22 @@
   var TIMER_CHOICES = [0, 1, 3, 5, 10, 15, 20, 30]; // 分。0 = タイマーなし
   var STORAGE_KEY = 'breathing-guide:v1';
 
-  // 円の大きさ(最小・最大の拡大率)
-  var SCALE_MIN = 0.45;
+  // ---- 円の動き(仕様書 2. 画面) ----
+  var SCALE_MIN = 0.45;            // 円の大きさ(最小・最大の拡大率)
   var SCALE_MAX = 1.0;
+  // 曲線の形:'easeInOut'(始まりと終わりをなめらかに)、
+  //   'slowEnd'(始まりはなめらか、終わりに近づくほどゆっくり)、
+  //   'decay'(音の減衰に近い形。最初に大きく動き、あとはほとんど動かない)
+  var INHALE_CURVE = 'easeInOut';  // 吸う:円がゆるやかに広がる
+  var EXHALE_CURVE = 'slowEnd';    // 吐く:円が縮み、終わりに近づくほどゆっくりになる
+  var SLOW_END_POWER = 1.6;        // 'slowEnd' の、終わりのゆっくりさ(1 で easeInOut と同じ。大きいほど終わりがゆっくり)
+  var DECAY_RATE = 3;              // 'decay' の減り方(大きいほど、最初に大きく動く)
+  var REST_SWELL = 0.02;           // 一息の間に、円がごく小さく1回ふくらんで戻る量(拡大率)
+
+  // ---- 「吸う」「吐く」の文字 ----
+  // 使用中は画面に出さない(読み上げ用には残す)。ズレの測定のときだけ、URL に ?label=1 を付けて出す。
+  var SHOW_LABEL = false;
+  try { SHOW_LABEL = new URLSearchParams(location.search).get('label') === '1'; } catch (e) { SHOW_LABEL = false; }
 
   // ---- 例外を意図的に起こすための指定(試験用) ----
   // ?fail=generate : 1回目の音声生成を失敗させる(再試行で成功する)
@@ -192,6 +233,7 @@
   var circle = document.getElementById('circle');
   var label = document.getElementById('label');
   var remainingEl = document.getElementById('remaining');
+  var hintEl = document.getElementById('hint');
   var messageEl = document.getElementById('message');
   var btnStart = document.getElementById('btnStart');
   var btnRetry = document.getElementById('btnRetry');
@@ -283,13 +325,13 @@
     }
   }
 
-  // 1周期分の音(16bit)。周期の終わりは無音なので、末尾から先頭へ切れ目なくつながる。
+  // 1周期分の音(16bit)。周期の終わり(一息)は無音なので、末尾から先頭へ切れ目なくつながる。
   // タイマーありの最後の周期も、無音で終わるため、同じ1周期を使う。
   function buildCycle() {
     var N = CYCLE_SEC * SAMPLE_RATE;
     var mix = new Float64Array(N);
-    addStrike(mix, 0, INHALE_HZ, INHALE_SEC - REST_SEC);
-    addStrike(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_SEC - REST_SEC);
+    addStrike(mix, 0, INHALE_HZ, INHALE_TONE_SEC);
+    addStrike(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_TONE_SEC);
 
     // いちばん大きい0.25秒の実効値(0.05秒ずつずらして探す)を TONE_LOUD_DB にそろえる
     var win = Math.round(0.25 * SAMPLE_RATE), step = Math.round(0.05 * SAMPLE_RATE), loud = 0;
@@ -392,11 +434,19 @@
     btnMute.setAttribute('aria-pressed', settings.muted ? 'true' : 'false');
     selTimer.value = String(settings.timer);
     messageEl.textContent = message;
+    hintEl.hidden = state !== 'stopped';
   }
 
   // ---- 表示(currentTime から計算) ----
   function easeInOut(x) {
     return 0.5 - 0.5 * Math.cos(Math.PI * x);
+  }
+
+  // 曲線(0→1)。INHALE_CURVE / EXHALE_CURVE の名前で選ぶ
+  function curve(name, x) {
+    if (name === 'slowEnd') return easeInOut(1 - Math.pow(1 - x, SLOW_END_POWER));
+    if (name === 'decay') return (1 - Math.exp(-DECAY_RATE * x)) / (1 - Math.exp(-DECAY_RATE));
+    return easeInOut(x);
   }
 
   function formatRemaining(sec) {
@@ -415,11 +465,16 @@
       ct = audio.currentTime || 0;
       var phase = ct % CYCLE_SEC;
       if (phase < INHALE_SEC) {
-        scale = SCALE_MIN + (SCALE_MAX - SCALE_MIN) * easeInOut(phase / INHALE_SEC);
+        scale = SCALE_MIN + (SCALE_MAX - SCALE_MIN) * curve(INHALE_CURVE, phase / INHALE_SEC);
         text = '吸う';
-      } else {
-        scale = SCALE_MAX - (SCALE_MAX - SCALE_MIN) * easeInOut((phase - INHALE_SEC) / EXHALE_SEC);
+      } else if (phase < INHALE_SEC + EXHALE_SEC) {
+        scale = SCALE_MAX - (SCALE_MAX - SCALE_MIN) * curve(EXHALE_CURVE, (phase - INHALE_SEC) / EXHALE_SEC);
         text = '吐く';
+      } else {
+        // 一息:円は最小のまま、ごく小さく1回ふくらんで戻る(完全には止めない)。文字はなし
+        var r = Math.sin(Math.PI * (phase - INHALE_SEC - EXHALE_SEC) / REST_SEC);
+        scale = SCALE_MIN + REST_SWELL * r * r;
+        text = '';
       }
       if (state === 'paused') text = '';
       if (settings.timer > 0 && prepared && prepared.timer > 0) {
@@ -432,6 +487,9 @@
 
     circle.style.transform = 'scale(' + scale.toFixed(4) + ')';
     if (label.textContent !== text) label.textContent = text;
+    // 「吸う」「吐く」は、?label=1 のときだけ画面に出す(それ以外は読み上げ用にだけ残す)。「準備中」は出す
+    var hideLabel = !SHOW_LABEL && (text === '吸う' || text === '吐く');
+    if (label.classList.contains('visually-hidden') !== hideLabel) label.classList.toggle('visually-hidden', hideLabel);
     if (remainingEl.textContent !== remain) remainingEl.textContent = remain;
   }
 
@@ -571,7 +629,7 @@
   // ---- Media Session(非対応なら省く) ----
   var ms = ('mediaSession' in navigator) ? navigator.mediaSession : null;
 
-  // 秒数の表示(整数ならそのまま、半端なら「約」をつけて小数1桁)
+  // 秒数の表示(整数ならそのまま、半端なら「約」をつけて小数1桁)。一息がなければ省く
   function secLabel(sec) {
     return sec === Math.round(sec) ? String(sec) : '約' + sec.toFixed(1);
   }
@@ -582,7 +640,8 @@
       if (typeof window.MediaMetadata === 'function') {
         ms.metadata = new window.MediaMetadata({
           title: '呼吸ガイド',
-          artist: '吸う' + secLabel(INHALE_SEC) + '秒・吐く' + secLabel(EXHALE_SEC) + '秒'
+          artist: '吸う' + secLabel(INHALE_SEC) + '秒・吐く' + secLabel(EXHALE_SEC) + '秒' +
+            (REST_SEC > 0 ? '・一息' + secLabel(REST_SEC) + '秒' : '')
         });
       }
     } catch (e) {}
