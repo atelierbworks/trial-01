@@ -7,8 +7,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="apple-mobile-web-app-title" content="呼吸ガイド">
-<title>呼吸ガイド</title>
+<meta name="apple-mobile-web-app-title" content="Iki">
+<title>Iki</title>
 <style>
   :root {
     color-scheme: dark;
@@ -92,13 +92,6 @@
   }
   button.primary { border-color: var(--accent); }
   select { padding-right: 14px; }
-  #hint {
-    min-height: 1.5em;
-    color: var(--muted);
-    font-size: 15px;
-    text-align: center;
-    margin-bottom: 8px;
-  }
   /* 画面には出さず、読み上げだけに使う */
   .visually-hidden {
     position: absolute !important;
@@ -119,7 +112,6 @@
     <div id="circle"></div>
     <div id="label" aria-live="polite"></div>
   </div>
-  <div id="hint">円が広がったら吸い、縮んだら吐きます</div>
   <div id="remaining"></div>
   <div id="message" role="alert"></div>
   <div id="controls">
@@ -235,7 +227,6 @@
   var circle = document.getElementById('circle');
   var label = document.getElementById('label');
   var remainingEl = document.getElementById('remaining');
-  var hintEl = document.getElementById('hint');
   var messageEl = document.getElementById('message');
   var btnStart = document.getElementById('btnStart');
   var btnRetry = document.getElementById('btnRetry');
@@ -436,7 +427,6 @@
     btnMute.setAttribute('aria-pressed', settings.muted ? 'true' : 'false');
     selTimer.value = String(settings.timer);
     messageEl.textContent = message;
-    hintEl.hidden = state !== 'stopped';
   }
 
   // ---- 表示(currentTime から計算) ----
@@ -640,7 +630,7 @@
     try {
       if (typeof window.MediaMetadata === 'function') {
         ms.metadata = new window.MediaMetadata({
-          title: '呼吸ガイド',
+          title: 'Iki',
           artist: '吸う' + secLabel(INHALE_SEC) + '秒・吐く' + secLabel(EXHALE_SEC) + '秒' +
             (REST_SEC > 0 ? '・一息' + secLabel(REST_SEC) + '秒' : '')
         });
