@@ -354,18 +354,18 @@
   };
 
   // ---- 音色の一覧(仕様書 4. 音「音色の一覧」) ----
-  // 名前は、音の性質や楽器の名前だけにする(効き目を思わせる言葉は使わない)。多くても4つまで(候補を除く)。
+  // 名前は、音の性質や楽器の名前だけにする(効き目を思わせる言葉は使わない)。
   // candidate: true の音色は、テストモードのときだけ一覧に出す(採ると決めたら false にする)。
   var TONES = [
     { id: 'a', name: 'ガムラン やわらか', candidate: false },
     { id: 'b', name: 'ガムラン うなり', candidate: false },
-    // 候補(テストモードだけ)。作り方は下の「音色の候補」
-    { id: 'pad', name: 'シンセ パッド', candidate: true },
-    { id: 'koto', name: '琴', candidate: true },
-    { id: 'bowl', name: 'シンギングボウル', candidate: true },
-    { id: 'kalimba', name: 'カリンバ', candidate: true },
-    { id: 'handpan', name: 'ハンドパン', candidate: true },
-    { id: 'orgel', name: 'オルゴール', candidate: true }
+    // 第2版の段取り3で加えた音色。作り方は下の「加えた音色」
+    { id: 'pad', name: 'シンセ パッド', candidate: false },
+    { id: 'koto', name: '琴', candidate: false },
+    { id: 'bowl', name: 'シンギングボウル', candidate: false },
+    { id: 'kalimba', name: 'カリンバ', candidate: false },
+    { id: 'handpan', name: 'ハンドパン', candidate: false },
+    { id: 'orgel', name: 'オルゴール', candidate: false }
   ];
   var DEFAULT_TONE = 'a';
 
@@ -599,7 +599,7 @@
     }
   }
 
-  // ---- 音色の候補(テストモードだけ。仕様書 4「音色の一覧」) ----
+  // ---- 加えた音色(仕様書 4「音色の一覧」) ----
   // 高さは音色 A と同じ(吸う 約194Hz → 吐く 147Hz、約480セント)。楽器によって1オクターブ上げる(octave: 2)。
   // gainDb:耳の感じ方(A特性)で測った大きさを、音色 A にそろえるための補正(試聴用の音声で測った値)。
   // たたく・はじく音の partials:[周波数比, 大きさ, 消える速さの倍率(大きいほど早い), うなり(Hz), うなりの強さ]
