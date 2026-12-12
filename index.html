@@ -104,6 +104,76 @@
     white-space: nowrap;
     border: 0;
   }
+  /* 開始前の画面の、今の選択(小さな文字) */
+  #summary {
+    min-height: 1.4em;
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: 0.05em;
+    text-align: center;
+    margin-bottom: 10px;
+  }
+  button.small {
+    font-size: 14px;
+    color: var(--muted);
+    border-color: rgba(255,255,255,0.12);
+    padding: 6px 16px;
+    min-height: 36px;
+  }
+  /* 設定の画面(停止中だけ開ける) */
+  #settings {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    overflow-y: auto;
+    background: #05070f;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  }
+  #settings .panel {
+    width: min(100%, 420px);
+    margin: 0 auto;
+  }
+  #settings h2 {
+    font-size: 18px;
+    font-weight: normal;
+    letter-spacing: 0.1em;
+    margin: 8px 0 20px;
+    text-align: center;
+  }
+  #settings h2:focus { outline: none; }
+  fieldset {
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 16px;
+    margin: 0 0 16px;
+    padding: 8px 16px 12px;
+  }
+  legend {
+    color: var(--muted);
+    font-size: 14px;
+    padding: 0 6px;
+  }
+  label.choice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    font-size: 17px;
+  }
+  label.choice input {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  .choice-note {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  #settings .close-row {
+    display: flex;
+    justify-content: center;
+    margin-top: 8px;
+  }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -114,24 +184,46 @@
   </div>
   <div id="remaining"></div>
   <div id="message" role="alert"></div>
+  <div id="summary"></div>
   <div id="controls">
     <button id="btnStart" class="primary" type="button">開始</button>
     <button id="btnRetry" class="primary" type="button">再試行</button>
     <button id="btnResume" class="primary" type="button">再開</button>
     <button id="btnStop" type="button">停止</button>
-    <select id="selTimer" aria-label="タイマー">
-      <option value="0">タイマーなし</option>
-      <option value="1">1分</option>
-      <option value="3">3分</option>
-      <option value="5">5分</option>
-      <option value="10">10分</option>
-      <option value="15">15分</option>
-      <option value="20">20分</option>
-      <option value="30">30分</option>
-    </select>
     <button id="btnMute" type="button" aria-pressed="false">音 ON</button>
-    <button id="btnTone" type="button" hidden>音色 A</button>
+    <button id="btnSettings" class="small" type="button">設定</button>
   </div>
+  <section id="settings" aria-labelledby="settingsTitle" hidden>
+    <div class="panel">
+      <h2 id="settingsTitle" tabindex="-1">設定</h2>
+      <fieldset>
+        <legend>音色</legend>
+        <div id="toneChoices"></div>
+      </fieldset>
+      <fieldset>
+        <legend>タイマー</legend>
+        <label class="choice">
+          <select id="selTimer" aria-label="タイマー">
+            <option value="0">タイマーなし</option>
+            <option value="1">1分</option>
+            <option value="3">3分</option>
+            <option value="5">5分</option>
+            <option value="10">10分</option>
+            <option value="15">15分</option>
+            <option value="20">20分</option>
+            <option value="30">30分</option>
+          </select>
+        </label>
+      </fieldset>
+      <fieldset>
+        <legend>音</legend>
+        <label class="choice"><input type="checkbox" id="chkSound"> 音を出す</label>
+      </fieldset>
+      <div class="close-row">
+        <button id="btnCloseSettings" class="primary" type="button">閉じる</button>
+      </div>
+    </div>
+  </section>
   <audio id="audio" preload="auto" playsinline></audio>
 
 <script>
@@ -206,8 +298,18 @@
     decayRatio: 31.6               // 鳴る長さの終わりで、この比(約30dB)まで減る
   };
 
+  // ---- 音色の一覧(仕様書 4. 音「音色の一覧」) ----
+  // 名前は、音の性質や楽器の名前だけにする(効き目を思わせる言葉は使わない)。多くても4つまで(候補を除く)。
+  // candidate: true の音色は、テストモードのときだけ一覧に出す(採ると決めたら false にする)。
+  var TONES = [
+    { id: 'a', name: 'ガムラン やわらか', candidate: false },
+    { id: 'b', name: 'ガムラン うなり', candidate: false }
+  ];
+  var DEFAULT_TONE = 'a';
+
   var TIMER_CHOICES = [0, 1, 3, 5, 10, 15, 20, 30]; // 分。0 = タイマーなし
   var STORAGE_KEY = 'breathing-guide:v1';
+  var STORAGE_VERSION = 2;          // 保存の形の版。版がなければ第1版の保存として読む(仕様書 5)
 
   // ---- 円の動き(仕様書 2. 画面) ----
   var SCALE_MIN = 0.45;            // 円の大きさ(最小・最大の拡大率)
@@ -228,10 +330,10 @@
   var SHOW_LABEL = false;
   try { SHOW_LABEL = new URLSearchParams(location.search).get('label') === '1'; } catch (e) { SHOW_LABEL = false; }
 
-  // ---- テストモード(音色の聞き比べ) ----
+  // ---- テストモード(音色の候補を試す) ----
   // URL の末尾に ?test=1 を付けて一度開くと、テストモードになる(端末に保存され、次からは付けなくてよい)。
-  // ?test=0 で開くと、ふつうに戻る。テストモードのときだけ、停止中の画面に「音色 A / 音色 B」の切り替えを出す。
-  // ふつうのときは、いつも音色 A。
+  // ?test=0 で開くと、ふつうに戻る。テストモードのときだけ、設定の画面の音色の一覧に、候補が加わる。
+  // ふつうのときに、選んでいたのが候補なら、初期値の音色を使う。
   var testParam = null;
   try { testParam = new URLSearchParams(location.search).get('test'); } catch (e) { testParam = null; }
 
@@ -257,10 +359,21 @@
   var btnStop = document.getElementById('btnStop');
   var selTimer = document.getElementById('selTimer');
   var btnMute = document.getElementById('btnMute');
-  var btnTone = document.getElementById('btnTone');
+  var btnSettings = document.getElementById('btnSettings');
+  var btnCloseSettings = document.getElementById('btnCloseSettings');
+  var settingsEl = document.getElementById('settings');
+  var settingsTitle = document.getElementById('settingsTitle');
+  var toneChoices = document.getElementById('toneChoices');
+  var chkSound = document.getElementById('chkSound');
+  var summaryEl = document.getElementById('summary');
 
   // ---- 設定(localStorage、失敗時はメモリ) ----
-  var settings = { muted: false, timer: 5, test: false, tone: 'a' };
+  var settings = { muted: false, timer: 5, test: false, tone: DEFAULT_TONE };
+
+  function findTone(id) {
+    for (var i = 0; i < TONES.length; i++) if (TONES[i].id === id) return TONES[i];
+    return null;
+  }
 
   function loadSettings() {
     try {
@@ -271,7 +384,11 @@
       if (obj && typeof obj.muted === 'boolean') settings.muted = obj.muted;
       if (obj && TIMER_CHOICES.indexOf(obj.timer) !== -1) settings.timer = obj.timer;
       if (obj && typeof obj.test === 'boolean') settings.test = obj.test;
-      if (obj && (obj.tone === 'a' || obj.tone === 'b')) settings.tone = obj.tone;
+      if (obj && findTone(obj.tone)) {
+        // 第1版の保存(版なし)では、ふつうのときは保存された音色にかかわらず音色 A が鳴っていた。
+        // 更新で音が急に変わらないよう、ふつうのときは初期値にする。
+        if (obj.version === STORAGE_VERSION || settings.test) settings.tone = obj.tone;
+      }
     } catch (e) {
       // 読めなければ初期値のまま続ける
     }
@@ -280,7 +397,13 @@
   function saveSettings() {
     try {
       if (failStorage) throw new Error('storage disabled for test');
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        version: STORAGE_VERSION,
+        muted: settings.muted,
+        timer: settings.timer,
+        test: settings.test,
+        tone: settings.tone
+      }));
     } catch (e) {
       // 保存できなくても、メモリ上の値で動作を続ける
     }
@@ -435,9 +558,11 @@
   // 用意済みの音声(タイマー設定ごとに1つ)
   var prepared = null; // { timer: number, tone: string, url: string }
 
-  // 使う音色。テストモードでなければ、いつも 'a'
+  // 使う音色。候補は、テストモードのときだけ使う
   function currentTone() {
-    return settings.test ? settings.tone : 'a';
+    var t = findTone(settings.tone);
+    if (!t || (t.candidate && !settings.test)) return DEFAULT_TONE;
+    return t.id;
   }
 
   function releasePrepared() {
@@ -476,15 +601,90 @@
     btnRetry.hidden = state !== 'error';
     btnResume.hidden = state !== 'paused';
     btnStop.hidden = !(state === 'playing' || state === 'paused');
-    selTimer.hidden = !(state === 'stopped' || state === 'error');
-    selTimer.disabled = !(state === 'stopped' || state === 'error');
-    btnMute.hidden = state === 'preparing';
+    var idle = state === 'stopped' || state === 'error';
+    if (!idle && !settingsEl.hidden) closeSettings(false);
+    // 停止中は、開始と小さな「設定」だけ。音 ON/OFF は、再生中・一時停止中に出す(停止中は設定の画面で変える)
+    btnMute.hidden = !(state === 'playing' || state === 'paused');
     btnMute.textContent = settings.muted ? '音 OFF' : '音 ON';
     btnMute.setAttribute('aria-pressed', settings.muted ? 'true' : 'false');
-    selTimer.value = String(settings.timer);
-    btnTone.hidden = !(settings.test && (state === 'stopped' || state === 'error'));
-    btnTone.textContent = settings.tone === 'b' ? '音色 B' : '音色 A';
+    btnSettings.hidden = !idle;
+    summaryEl.textContent = idle ? summaryText() : '';
     messageEl.textContent = message;
+    updateSettingsForm();
+  }
+
+  // 開始前の画面に出す、今の選択(例:「ガムラン やわらか ・ 6回/分 ・ 5分」)
+  function summaryText() {
+    var parts = [findTone(currentTone()).name, paceLabel(), settings.timer === 0 ? 'タイマーなし' : settings.timer + '分'];
+    if (settings.muted) parts.push('音 OFF');
+    return parts.join(' ・ ');
+  }
+
+  function paceLabel() {
+    var perMin = 60 / CYCLE_SEC;
+    return (perMin === Math.round(perMin) ? String(perMin) : perMin.toFixed(1)) + '回/分';
+  }
+
+  // ---- 設定の画面 ----
+  function renderToneChoices() {
+    toneChoices.textContent = '';
+    var selected = currentTone();
+    TONES.forEach(function (t) {
+      if (t.candidate && !settings.test) return;
+      var lab = document.createElement('label');
+      lab.className = 'choice';
+      var input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'tone';
+      input.value = t.id;
+      input.checked = t.id === selected;
+      lab.appendChild(input);
+      lab.appendChild(document.createTextNode(' ' + t.name));
+      if (t.candidate) {
+        var note = document.createElement('span');
+        note.className = 'choice-note';
+        note.textContent = '(候補)';
+        lab.appendChild(note);
+      }
+      toneChoices.appendChild(lab);
+    });
+  }
+
+  function updateSettingsForm() {
+    if (settingsEl.hidden) return;
+    selTimer.value = String(settings.timer);
+    chkSound.checked = !settings.muted;
+    var selected = currentTone();
+    var radios = toneChoices.querySelectorAll('input[name="tone"]');
+    for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === selected;
+  }
+
+  // 設定の画面を開いている間は、後ろの画面を操作・読み上げの対象から外す
+  function setBehindInert(on) {
+    ['stage', 'remaining', 'message', 'summary', 'controls'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (on) { el.setAttribute('inert', ''); el.setAttribute('aria-hidden', 'true'); }
+      else { el.removeAttribute('inert'); el.removeAttribute('aria-hidden'); }
+    });
+  }
+
+  function openSettings() {
+    if (state !== 'stopped' && state !== 'error') return;
+    renderToneChoices();
+    settingsEl.hidden = false;
+    setBehindInert(true);
+    updateSettingsForm();
+    try { settingsTitle.focus(); } catch (e) {}
+  }
+
+  function closeSettings(returnFocus) {
+    if (settingsEl.hidden) return;
+    settingsEl.hidden = true;
+    setBehindInert(false);
+    if (returnFocus !== false) {
+      updateControls();
+      try { btnSettings.focus(); } catch (e) {}
+    }
   }
 
   // ---- 表示(currentTime から計算) ----
@@ -609,6 +809,27 @@
   btnResume.addEventListener('click', resume);
   btnStop.addEventListener('click', stop);
 
+  btnSettings.addEventListener('click', openSettings);
+  btnCloseSettings.addEventListener('click', function () { closeSettings(true); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && !settingsEl.hidden) closeSettings(true);
+  });
+
+  toneChoices.addEventListener('change', function (e) {
+    var t = e.target && findTone(e.target.value);
+    if (!t || (state !== 'stopped' && state !== 'error')) { updateSettingsForm(); return; }
+    if (t.candidate && !settings.test) { updateSettingsForm(); return; }
+    settings.tone = t.id;
+    saveSettings();
+  });
+
+  chkSound.addEventListener('change', function () {
+    if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
+    settings.muted = !chkSound.checked;
+    audio.muted = settings.muted;
+    saveSettings();
+  });
+
   selTimer.addEventListener('change', function () {
     if (state !== 'stopped' && state !== 'error') {
       selTimer.value = String(settings.timer);
@@ -618,20 +839,11 @@
     if (TIMER_CHOICES.indexOf(v) === -1) v = 5;
     settings.timer = v;
     saveSettings();
-    message = '';
-    updateControls();
   });
 
   btnMute.addEventListener('click', function () {
     settings.muted = !settings.muted;
     audio.muted = settings.muted; // 再生と円はそのまま
-    saveSettings();
-    updateControls();
-  });
-
-  btnTone.addEventListener('click', function () {
-    if (!settings.test || (state !== 'stopped' && state !== 'error')) return;
-    settings.tone = settings.tone === 'b' ? 'a' : 'b';
     saveSettings();
     updateControls();
   });
