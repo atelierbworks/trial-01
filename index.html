@@ -169,7 +169,7 @@
     color: var(--muted);
     font-size: 13px;
   }
-  .pace-row { padding: 6px 0 2px; }
+  .pace-row { padding: 8px 0 2px; }
   .pace-row .pace-head {
     display: flex;
     justify-content: space-between;
@@ -178,12 +178,26 @@
     font-size: 15px;
   }
   .pace-row .pace-value { font-variant-numeric: tabular-nums; }
-  .pace-row input[type=range] {
-    width: 100%;
+  .pace-ctrl {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .pace-ctrl input[type=range] {
+    flex: 1;
+    min-width: 0;
     height: 36px;
-    margin: 2px 0 0;
+    margin: 0;
     accent-color: var(--accent);
   }
+  .pace-ctrl button {
+    min-width: 40px;
+    min-height: 36px;
+    padding: 0;
+    font-size: 18px;
+    line-height: 1;
+  }
+  .pace-rec-note { text-align: center; margin: 6px 0 0; }
   .pace-sec {
     color: var(--muted);
     font-size: 13px;
@@ -229,16 +243,10 @@
       </fieldset>
       <fieldset>
         <legend>ペース</legend>
-        <div class="pace-row">
-          <div class="pace-head"><label for="rngBpm">1分あたりの回数</label><span id="bpmValue" class="pace-value"></span></div>
-          <input type="range" id="rngBpm" min="0" max="12" step="1">
-        </div>
-        <div class="pace-row">
-          <div class="pace-head"><label for="rngRatio">吐く長さ(吸うの何倍か)</label><span id="ratioValue" class="pace-value"></span></div>
-          <input type="range" id="rngRatio" min="0" max="5" step="1">
-        </div>
-        <div id="paceSec" class="pace-sec" aria-live="polite"></div>
-        <button id="btnPaceReset" type="button">おすすめに戻す(6回/分・黄金比)</button>
+        <div id="paceRows"></div>
+        <div id="paceSec" class="pace-sec"></div>
+        <button id="btnPaceReset" type="button">おすすめに戻す</button>
+        <div id="paceRecNote" class="pace-sec pace-rec-note"></div>
       </fieldset>
       <fieldset>
         <legend>タイマー</legend>
@@ -272,24 +280,27 @@
 
   // ---- 呼吸の型(仕様書 4. 音) ----
   // 1周期 = 吸う音 + 吸い終わりの無音 + 吐く音 + 一息(吐き終わりの無音)。
-  // 今の型:1周期10秒を、黄金比(吸う:吐く = 1:1.618…)で分ける。無音は置かない。
+  // おすすめの型:1周期10秒を、黄金比(吸う:吐く = 1:1.618…)で分ける。止める時間は置かない。
   //   吸う 約3.82秒 → 吐く 約6.18秒 → すぐ次の吸う。
-  // 回数と倍率は、設定の画面で選ぶ(下の「ペース」)。タイマーは、時間にいちばん近い周期の数で終える。
+  // 秒数は、設定の画面で選ぶ(下の「ペース」)。タイマーは、時間にいちばん近い周期の数で終える。
   var GOLDEN_RATIO = (1 + Math.sqrt(5)) / 2;
-  var REST_AFTER_INHALE_SEC = 0;   // 吸い終わりの無音(息を止める合図に読めないよう、置かない。第2版では0に固定)
-  var REST_AFTER_EXHALE_SEC = 0;   // 一息(吐き終わりの無音)。置かない(吐き終わりに、すぐ次の吸う音。第2版では0に固定)
 
   // ---- ペース(仕様書 3. 操作、4. 音「ペースの範囲」) ----
-  // 1周期 = 60 ÷ 1分あたりの回数(サンプルの数で整数になる長さに丸める)。吸う = 1周期 ÷ (1 + 倍率)、吐く = 残り。
-  // おすすめは1つだけ:6回/分(1周期10秒)、吐く = 吸うの黄金比倍(吸う 約3.820秒 → 吐く 約6.180秒)。
-  var PACE_BPM_CHOICES = [4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10]; // 1分あたりの回数
-  var PACE_RATIO_CHOICES = [1, 1.2, 1.4, GOLDEN_RATIO, 1.8, 2];                // 吐く長さ(吸うの何倍か)
-  var RECOMMENDED_BPM = 6;
-  var RECOMMENDED_RATIO = GOLDEN_RATIO;
+  // 4つの秒数(吸う、吸ったあと止める、吐く、吐いたあと止める)を、0.1秒きざみで選ぶ。
+  // 止める時間は無音。円は、吸ったあと止める間は最大のまま、吐いたあと止める間は最小近くで止まる。
+  var PACE_ITEMS = [
+    { key: 'inhale',  label: '吸う',              min: 2, max: 10 },
+    { key: 'holdIn',  label: '止める(吸ったあと)', min: 0, max: 5 },
+    { key: 'exhale',  label: '吐く',              min: 2, max: 15 },
+    { key: 'holdOut', label: '止める(吐いたあと)', min: 0, max: 5 }
+  ];
+  var PACE_STEP = 0.1;
+  // おすすめは1つだけ(黄金比の10秒)
+  var RECOMMENDED_PACE = { inhale: 10 / (1 + GOLDEN_RATIO), holdIn: 0, exhale: 10 - 10 / (1 + GOLDEN_RATIO), holdOut: 0 };
 
   // 今のペースの秒数(applyPace で決める)
-  var CYCLE_SEC, INHALE_TONE_SEC, EXHALE_TONE_SEC;
-  // 画面の区切り:吸う(円が広がる)= 吸う音 + 吸い終わりの無音、吐く(円が縮む)= 吐く音、一息(円は最小)
+  var CYCLE_SEC, INHALE_TONE_SEC, EXHALE_TONE_SEC, REST_AFTER_INHALE_SEC, REST_AFTER_EXHALE_SEC;
+  // 画面の区切り:吸う(円が広がり、止める間は最大のまま)= 吸う音 + 吸ったあと止める、吐く(円が縮む)= 吐く音、一息(吐いたあと止める)
   var INHALE_SEC, EXHALE_SEC, REST_SEC;
 
   // ---- 音の調整値(ここだけ変えれば音が変わる) ----
@@ -351,16 +362,19 @@
   ];
   var DEFAULT_TONE = 'a';
 
-  function applyPace(bpm, ratio) {
-    var samples = Math.round(60 / bpm * SAMPLE_RATE);
+  // 1周期は、サンプルの数で整数になる長さに丸める(丸めの差は、吐く音で受ける)
+  function applyPace(pace) {
+    var samples = Math.round((pace.inhale + pace.holdIn + pace.exhale + pace.holdOut) * SAMPLE_RATE);
     CYCLE_SEC = samples / SAMPLE_RATE;
-    INHALE_TONE_SEC = (CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC) / (1 + ratio);
-    EXHALE_TONE_SEC = CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC - INHALE_TONE_SEC;
+    INHALE_TONE_SEC = pace.inhale;
+    REST_AFTER_INHALE_SEC = pace.holdIn;
+    REST_AFTER_EXHALE_SEC = pace.holdOut;
+    EXHALE_TONE_SEC = CYCLE_SEC - INHALE_TONE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC;
     INHALE_SEC = INHALE_TONE_SEC + REST_AFTER_INHALE_SEC;
     EXHALE_SEC = EXHALE_TONE_SEC;
     REST_SEC = REST_AFTER_EXHALE_SEC;
   }
-  applyPace(RECOMMENDED_BPM, RECOMMENDED_RATIO);
+  applyPace(RECOMMENDED_PACE);
 
   var TIMER_CHOICES = [0, 1, 3, 5, 10, 15, 20, 30]; // 分。0 = タイマーなし
   var STORAGE_KEY = 'breathing-guide:v1';
@@ -421,25 +435,25 @@
   var toneChoices = document.getElementById('toneChoices');
   var chkSound = document.getElementById('chkSound');
   var summaryEl = document.getElementById('summary');
-  var rngBpm = document.getElementById('rngBpm');
-  var rngRatio = document.getElementById('rngRatio');
-  var bpmValue = document.getElementById('bpmValue');
-  var ratioValue = document.getElementById('ratioValue');
+  var paceRows = document.getElementById('paceRows');
+  var paceRecNote = document.getElementById('paceRecNote');
   var paceSec = document.getElementById('paceSec');
   var btnPaceReset = document.getElementById('btnPaceReset');
 
   // ---- 設定(localStorage、失敗時はメモリ) ----
-  var settings = { muted: false, timer: 5, test: false, tone: DEFAULT_TONE, bpm: RECOMMENDED_BPM, ratio: RECOMMENDED_RATIO };
+  var settings = { muted: false, timer: 5, test: false, tone: DEFAULT_TONE, pace: copyPace(RECOMMENDED_PACE) };
 
-  // 保存された倍率を、選択肢の値に戻す(黄金比は 1.618 として保存する)。選択肢になければ -1
-  function ratioIndex(r) {
-    if (typeof r !== 'number') return -1;
-    for (var i = 0; i < PACE_RATIO_CHOICES.length; i++) if (Math.abs(PACE_RATIO_CHOICES[i] - r) < 0.001) return i;
-    return -1;
+  function copyPace(p) {
+    return { inhale: p.inhale, holdIn: p.holdIn, exhale: p.exhale, holdOut: p.holdOut };
   }
 
-  function isRecommendedPace() {
-    return settings.bpm === RECOMMENDED_BPM && ratioIndex(settings.ratio) === ratioIndex(RECOMMENDED_RATIO);
+  function isRecommendedPace(p) {
+    p = p || settings.pace;
+    return PACE_ITEMS.every(function (it) { return Math.abs(p[it.key] - RECOMMENDED_PACE[it.key]) < 0.001; });
+  }
+
+  function validPaceValue(it, v) {
+    return typeof v === 'number' && isFinite(v) && v >= it.min - 1e-9 && v <= it.max + 1e-9;
   }
 
   function findTone(id) {
@@ -462,8 +476,18 @@
         if (obj.version === STORAGE_VERSION || settings.test) settings.tone = obj.tone;
       }
       // ペース(第1版の保存にはない。範囲の外なら、その項目だけおすすめ)
-      if (obj && PACE_BPM_CHOICES.indexOf(obj.bpm) !== -1) settings.bpm = obj.bpm;
-      if (obj && ratioIndex(obj.ratio) !== -1) settings.ratio = PACE_RATIO_CHOICES[ratioIndex(obj.ratio)];
+      var pace = copyPace(RECOMMENDED_PACE);
+      if (obj && obj.pace && typeof obj.pace === 'object') {
+        PACE_ITEMS.forEach(function (it) { if (validPaceValue(it, obj.pace[it.key])) pace[it.key] = obj.pace[it.key]; });
+      } else if (obj && typeof obj.bpm === 'number' && typeof obj.ratio === 'number' &&
+                 obj.bpm >= 4 && obj.bpm <= 10 && obj.ratio >= 1 && obj.ratio <= 2) {
+        // 段取り2の保存(1分あたりの回数と、吐く長さの倍率)を、秒数に直す
+        var cyc = 60 / obj.bpm;
+        pace.inhale = Math.abs(obj.ratio - 1.618) < 0.001 ? cyc / (1 + GOLDEN_RATIO) : cyc / (1 + obj.ratio);
+        pace.exhale = cyc - pace.inhale;
+      }
+      // おすすめとほぼ同じなら、おすすめそのものにそろえる(保存のときの丸めの差をなくす)
+      settings.pace = isRecommendedPace(pace) ? copyPace(RECOMMENDED_PACE) : pace;
     } catch (e) {
       // 読めなければ初期値のまま続ける
     }
@@ -478,8 +502,12 @@
         timer: settings.timer,
         test: settings.test,
         tone: settings.tone,
-        bpm: settings.bpm,
-        ratio: Math.round(settings.ratio * 1000) / 1000
+        pace: {
+          inhale: Math.round(settings.pace.inhale * 10000) / 10000,
+          holdIn: Math.round(settings.pace.holdIn * 10000) / 10000,
+          exhale: Math.round(settings.pace.exhale * 10000) / 10000,
+          holdOut: Math.round(settings.pace.holdOut * 10000) / 10000
+        }
       }));
     } catch (e) {
       // 保存できなくても、メモリ上の値で動作を続ける
@@ -653,7 +681,8 @@
   }
 
   function prepareAudio(timer) {
-    var key = currentTone() + '/' + settings.bpm + '/' + settings.ratio;
+    var key = currentTone() + '/' + settings.pace.inhale + '/' + settings.pace.holdIn + '/' +
+      settings.pace.exhale + '/' + settings.pace.holdOut;
     if (prepared && prepared.timer === timer && prepared.key === key) return;
     releasePrepared();
     var seconds = timer === 0 ? CYCLE_SEC : timer * 60;
@@ -694,32 +723,93 @@
     updateSettingsForm();
   }
 
-  // 開始前の画面に出す、今の選択(例:「ガムラン やわらか ・ 6回/分 ・ 5分」)
+  // 開始前の画面に出す、今の選択(例:「ガムラン やわらか ・ 吸う 3.8 ・ 吐く 6.2秒 ・ 5分」)
   function summaryText() {
     var parts = [findTone(currentTone()).name, paceLabel(), settings.timer === 0 ? 'タイマーなし' : settings.timer + '分'];
     if (settings.muted) parts.push('音 OFF');
     return parts.join(' ・ ');
   }
 
-  function bpmLabel(bpm) {
-    return (bpm === Math.round(bpm) ? String(bpm) : bpm.toFixed(1)) + '回/分';
-  }
+  function sec1(v) { return v.toFixed(1); }
 
-  function ratioLabel(r) {
-    if (ratioIndex(r) === ratioIndex(GOLDEN_RATIO)) return '約1.62倍(黄金比)';
-    return r.toFixed(1) + '倍';
-  }
-
-  // 開始前の画面のペース。吐く長さがおすすめ(黄金比)と違うときだけ、倍率も添える
+  // 開始前の画面のペース。止める時間は、あるときだけ出す(例:「吸う 4.0 ・ 止める 1.0 ・ 吐く 6.0秒」)
   function paceLabel() {
-    var label = bpmLabel(settings.bpm);
-    if (ratioIndex(settings.ratio) !== ratioIndex(RECOMMENDED_RATIO)) label += '(吐く' + settings.ratio.toFixed(1) + '倍)';
-    return label;
+    var p = settings.pace, parts = ['吸う ' + sec1(p.inhale)];
+    if (p.holdIn > 0) parts.push('止める ' + sec1(p.holdIn));
+    parts.push('吐く ' + sec1(p.exhale));
+    if (p.holdOut > 0) parts.push('止める ' + sec1(p.holdOut));
+    return parts.join(' ・ ') + '秒';
   }
 
   function paceSecLabel() {
-    return '吸う ' + INHALE_SEC.toFixed(1) + '秒 ・ 吐く ' + EXHALE_SEC.toFixed(1) + '秒(1周期 ' +
-      (Math.round(CYCLE_SEC * 10) / 10) + '秒)';
+    return '1回の呼吸 ' + sec1(CYCLE_SEC) + '秒';
+  }
+
+  function recNoteLabel() {
+    var r = RECOMMENDED_PACE;
+    return 'おすすめ:吸う ' + sec1(r.inhale) + '秒 ・ 吐く ' + sec1(r.exhale) + '秒(止めない)';
+  }
+
+  // ペースの4行(名前と秒数、[−] スライダー [+])
+  var paceInputs = {};
+  function buildPaceRows() {
+    PACE_ITEMS.forEach(function (it) {
+      var row = document.createElement('div');
+      row.className = 'pace-row';
+      var head = document.createElement('div');
+      head.className = 'pace-head';
+      var lab = document.createElement('label');
+      lab.htmlFor = 'rng_' + it.key;
+      lab.textContent = it.label;
+      var val = document.createElement('span');
+      val.className = 'pace-value';
+      head.appendChild(lab);
+      head.appendChild(val);
+      var ctrl = document.createElement('div');
+      ctrl.className = 'pace-ctrl';
+      var minus = document.createElement('button');
+      minus.type = 'button';
+      minus.textContent = '−';
+      minus.setAttribute('aria-label', it.label + 'を0.1秒短く');
+      var rng = document.createElement('input');
+      rng.type = 'range';
+      rng.id = 'rng_' + it.key;
+      rng.min = String(it.min);
+      rng.max = String(it.max);
+      rng.step = String(PACE_STEP);
+      var plus = document.createElement('button');
+      plus.type = 'button';
+      plus.textContent = '+';
+      plus.setAttribute('aria-label', it.label + 'を0.1秒長く');
+      ctrl.appendChild(minus);
+      ctrl.appendChild(rng);
+      ctrl.appendChild(plus);
+      row.appendChild(head);
+      row.appendChild(ctrl);
+      paceRows.appendChild(row);
+      paceInputs[it.key] = { item: it, range: rng, value: val, minus: minus, plus: plus };
+      rng.addEventListener('input', function () { setPaceItem(it, parseFloat(rng.value)); });
+      minus.addEventListener('click', function () { stepPaceItem(it, -1); });
+      plus.addEventListener('click', function () { stepPaceItem(it, 1); });
+    });
+  }
+
+  function clampPace(it, v) {
+    v = Math.round(v / PACE_STEP) * PACE_STEP;
+    v = Math.min(it.max, Math.max(it.min, v));
+    return Math.round(v * 10) / 10;
+  }
+
+  function stepPaceItem(it, dir) {
+    var cur = settings.pace[it.key];
+    setPaceItem(it, clampPace(it, Math.round(cur * 10 + dir) / 10));
+  }
+
+  function setPaceItem(it, v) {
+    if (!isFinite(v)) { updateSettingsForm(); return; }
+    var p = copyPace(settings.pace);
+    p[it.key] = clampPace(it, v);
+    setPace(p);
   }
 
   // ---- 設定の画面 ----
@@ -751,13 +841,16 @@
     if (settingsEl.hidden) return;
     selTimer.value = String(settings.timer);
     chkSound.checked = !settings.muted;
-    rngBpm.value = String(PACE_BPM_CHOICES.indexOf(settings.bpm));
-    rngRatio.value = String(ratioIndex(settings.ratio));
-    bpmValue.textContent = bpmLabel(settings.bpm);
-    ratioValue.textContent = ratioLabel(settings.ratio);
-    rngBpm.setAttribute('aria-valuetext', bpmLabel(settings.bpm));
-    rngRatio.setAttribute('aria-valuetext', ratioLabel(settings.ratio));
+    PACE_ITEMS.forEach(function (it) {
+      var pi = paceInputs[it.key], v = settings.pace[it.key];
+      pi.range.value = String(Math.round(v * 10) / 10);
+      pi.value.textContent = sec1(v) + '秒';
+      pi.range.setAttribute('aria-valuetext', sec1(v) + '秒');
+      pi.minus.disabled = v <= it.min + 1e-9;
+      pi.plus.disabled = v >= it.max - 1e-9;
+    });
     paceSec.textContent = paceSecLabel();
+    paceRecNote.textContent = recNoteLabel();
     btnPaceReset.disabled = isRecommendedPace();
     var selected = currentTone();
     var radios = toneChoices.querySelectorAll('input[name="tone"]');
@@ -819,9 +912,13 @@
     if (state === 'playing' || state === 'paused') {
       ct = audio.currentTime || 0;
       var phase = ct % CYCLE_SEC;
-      if (phase < INHALE_SEC) {
-        scale = SCALE_MIN + (SCALE_MAX - SCALE_MIN) * curve(INHALE_CURVE, phase / INHALE_SEC);
+      if (phase < INHALE_TONE_SEC) {
+        scale = SCALE_MIN + (SCALE_MAX - SCALE_MIN) * curve(INHALE_CURVE, phase / INHALE_TONE_SEC);
         text = '吸う';
+      } else if (phase < INHALE_SEC) {
+        // 吸ったあと止める:円は最大のまま。文字は出さない
+        scale = SCALE_MAX;
+        text = '';
       } else {
         // 吐く・一息:円が縮む。'settle' では吐くと一息を通して1本の曲線で縮め、'still' では吐くの間だけで縮める
         var shrinkSec = REST_MOTION === 'settle' ? EXHALE_SEC + REST_SEC : EXHALE_SEC;
@@ -928,30 +1025,19 @@
     saveSettings();
   });
 
-  function setPace(bpm, ratio) {
+  function setPace(pace) {
     if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
-    settings.bpm = bpm;
-    settings.ratio = ratio;
-    applyPace(bpm, ratio);
+    settings.pace = pace;
+    applyPace(pace);
     updateMediaMetadata();
     saveSettings();
     updateSettingsForm();
   }
 
-  rngBpm.addEventListener('input', function () {
-    var v = PACE_BPM_CHOICES[parseInt(rngBpm.value, 10)];
-    setPace(v === undefined ? RECOMMENDED_BPM : v, settings.ratio);
-  });
-
-  rngRatio.addEventListener('input', function () {
-    var v = PACE_RATIO_CHOICES[parseInt(rngRatio.value, 10)];
-    setPace(settings.bpm, v === undefined ? RECOMMENDED_RATIO : v);
-  });
-
   btnPaceReset.addEventListener('click', function () {
-    setPace(RECOMMENDED_BPM, RECOMMENDED_RATIO);
-    // 押したボタンが押せなくなるため、読み上げの位置を回数のスライダーに移す
-    try { rngBpm.focus(); } catch (e) {}
+    setPace(copyPace(RECOMMENDED_PACE));
+    // 押したボタンが押せなくなるため、読み上げの位置を「吸う」のスライダーに移す
+    try { paceInputs.inhale.range.focus(); } catch (e) {}
   });
 
   chkSound.addEventListener('change', function () {
@@ -1028,19 +1114,13 @@
   // ---- Media Session(非対応なら省く) ----
   var ms = ('mediaSession' in navigator) ? navigator.mediaSession : null;
 
-  // 秒数の表示(整数ならそのまま、半端なら「約」をつけて小数1桁)。一息がなければ省く
-  function secLabel(sec) {
-    return sec === Math.round(sec) ? String(sec) : '約' + sec.toFixed(1);
-  }
-
   function updateMediaMetadata() {
     if (!ms) return;
     try {
       if (typeof window.MediaMetadata === 'function') {
         ms.metadata = new window.MediaMetadata({
           title: 'Iki',
-          artist: '吸う' + secLabel(INHALE_SEC) + '秒・吐く' + secLabel(EXHALE_SEC) + '秒' +
-            (REST_SEC > 0 ? '・一息' + secLabel(REST_SEC) + '秒' : '')
+          artist: paceLabel()
         });
       }
     } catch (e) {}
@@ -1072,7 +1152,8 @@
 
   // ---- 初期化 ----
   loadSettings();
-  applyPace(settings.bpm, settings.ratio);
+  applyPace(settings.pace);
+  buildPaceRows();
   // ?test=1 / ?test=0 で開いたときは、テストモードを切り替えて保存する
   if (testParam === '1' || testParam === '0') {
     settings.test = testParam === '1';
