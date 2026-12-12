@@ -130,6 +130,7 @@
       <option value="30">30分</option>
     </select>
     <button id="btnMute" type="button" aria-pressed="false">音 ON</button>
+    <button id="btnTone" type="button" hidden>音色 A</button>
   </div>
   <audio id="audio" preload="auto" playsinline></audio>
 
@@ -190,6 +191,21 @@
   var THOCK_SEED = 11;             // 「こつ」の乱数の種(毎回同じ音になる)
   var END_FADE_SEC = 0.6;          // 鳴る長さの最後に、ゼロまで下げる長さ
 
+  // ---- 音色 B(聞き比べ用。テストモードのときだけ選べる) ----
+  // 以前の試聴用の音「X2」(ド→ソ、当時のガムラン調)を、今の呼吸の型で鳴らす。上の音色 A とは別の作り方。
+  //   基音を強く揺らす(ガムランの「うなり」がはっきりする。スマホではハウリングのように聞こえたことがある)。
+  //   各音は、鳴る長さの終わりで、たたいた直後より約30dB 小さくなる速さで減り、最後の END_FADE_SEC 秒でゼロまで下げる。
+  //   揺らぎは、鳴り終わりで谷(しぼむところ)に来るようにそろえる。
+  var TONE_B = {
+    inhaleHz: 264.15,              // ド(吸う)
+    exhaleHz: 198.1125,            // ソ(吐く。ドの純正4度下)
+    modes: [[1, 1.0, 3.0], [2.76, 0.18, 0.5], [5.4, 0.05, 0.15]], // [周波数比, 大きさ, 減衰の時定数(秒)]
+    ombakHz: 1.2,                  // 基音の揺らぎの速さ
+    ombakLevel: 0.6,               // 基音の揺らぎの強さ
+    malletSec: 0.012,              // たたいた瞬間の立ち上がり
+    decayRatio: 31.6               // 鳴る長さの終わりで、この比(約30dB)まで減る
+  };
+
   var TIMER_CHOICES = [0, 1, 3, 5, 10, 15, 20, 30]; // 分。0 = タイマーなし
   var STORAGE_KEY = 'breathing-guide:v1';
 
@@ -211,6 +227,13 @@
   // 使用中は画面に出さない(読み上げ用には残す)。ズレの測定のときだけ、URL に ?label=1 を付けて出す。
   var SHOW_LABEL = false;
   try { SHOW_LABEL = new URLSearchParams(location.search).get('label') === '1'; } catch (e) { SHOW_LABEL = false; }
+
+  // ---- テストモード(音色の聞き比べ) ----
+  // URL の末尾に ?test=1 を付けて一度開くと、テストモードになる(端末に保存され、次からは付けなくてよい)。
+  // ?test=0 で開くと、ふつうに戻る。テストモードのときだけ、停止中の画面に「音色 A / 音色 B」の切り替えを出す。
+  // ふつうのときは、いつも音色 A。
+  var testParam = null;
+  try { testParam = new URLSearchParams(location.search).get('test'); } catch (e) { testParam = null; }
 
   // ---- 例外を意図的に起こすための指定(試験用) ----
   // ?fail=generate : 1回目の音声生成を失敗させる(再試行で成功する)
@@ -234,9 +257,10 @@
   var btnStop = document.getElementById('btnStop');
   var selTimer = document.getElementById('selTimer');
   var btnMute = document.getElementById('btnMute');
+  var btnTone = document.getElementById('btnTone');
 
   // ---- 設定(localStorage、失敗時はメモリ) ----
-  var settings = { muted: false, timer: 5 };
+  var settings = { muted: false, timer: 5, test: false, tone: 'a' };
 
   function loadSettings() {
     try {
@@ -246,6 +270,8 @@
       var obj = JSON.parse(raw);
       if (obj && typeof obj.muted === 'boolean') settings.muted = obj.muted;
       if (obj && TIMER_CHOICES.indexOf(obj.timer) !== -1) settings.timer = obj.timer;
+      if (obj && typeof obj.test === 'boolean') settings.test = obj.test;
+      if (obj && (obj.tone === 'a' || obj.tone === 'b')) settings.tone = obj.tone;
     } catch (e) {
       // 読めなければ初期値のまま続ける
     }
@@ -318,13 +344,38 @@
     }
   }
 
+  // 音色 B の1音(TONE_B を参照)
+  function addStrikeB(out, at, freq, dur) {
+    var len = Math.round(dur * SAMPLE_RATE);
+    var k = Math.min(1, (dur / Math.log(TONE_B.decayRatio)) / TONE_B.modes[0][2]); // 鳴る長さの終わりで約30dB 小さくなるよう、時定数を縮める
+    var phase = Math.PI - 2 * Math.PI * TONE_B.ombakHz * dur;                      // 鳴り終わりで揺らぎの谷
+    for (var i = 0; i < len; i++) {
+      var t = i / SAMPLE_RATE;
+      var att = t < TONE_B.malletSec ? Math.sin(Math.PI / 2 * t / TONE_B.malletSec) : 1;
+      var v = 0;
+      for (var m = 0; m < TONE_B.modes.length; m++) {
+        var r = TONE_B.modes[m][0], a = TONE_B.modes[m][1], e = Math.exp(-t / (TONE_B.modes[m][2] * k));
+        v += a * e * Math.sin(2 * Math.PI * freq * r * t);
+        if (r === 1) v += TONE_B.ombakLevel * a * e * Math.sin(2 * Math.PI * (freq + TONE_B.ombakHz) * t + phase);
+      }
+      var rem = (len - i) / SAMPLE_RATE;
+      var g = rem < END_FADE_SEC ? Math.pow(Math.sin(Math.PI / 2 * rem / END_FADE_SEC), 2) : 1;
+      out[at + i] += att * v * g;
+    }
+  }
+
   // 1周期分の音(16bit)。周期の終わりは、吐く音が消え終わってゼロ(一息があれば無音)なので、末尾から先頭へ切れ目なくつながる。
   // タイマーありの最後の周期も、無音で終わるため、同じ1周期を使う。
-  function buildCycle() {
+  function buildCycle(tone) {
     var N = CYCLE_SEC * SAMPLE_RATE;
     var mix = new Float64Array(N);
-    addStrike(mix, 0, INHALE_HZ, INHALE_TONE_SEC);
-    addStrike(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_TONE_SEC);
+    if (tone === 'b') {
+      addStrikeB(mix, 0, TONE_B.inhaleHz, INHALE_TONE_SEC);
+      addStrikeB(mix, Math.round(INHALE_SEC * SAMPLE_RATE), TONE_B.exhaleHz, EXHALE_TONE_SEC);
+    } else {
+      addStrike(mix, 0, INHALE_HZ, INHALE_TONE_SEC);
+      addStrike(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_TONE_SEC);
+    }
 
     // いちばん大きい0.25秒の実効値(0.05秒ずつずらして探す)を TONE_LOUD_DB にそろえる
     var win = Math.round(0.25 * SAMPLE_RATE), step = Math.round(0.05 * SAMPLE_RATE), loud = 0;
@@ -355,7 +406,7 @@
       failGenerateOnce = false;
       throw new Error('generation failure (test)');
     }
-    var cycle = buildCycle();
+    var cycle = buildCycle(currentTone());
     var count = Math.max(1, Math.round(seconds / CYCLE_SEC));
     var dataBytes = count * cycle.length * 2;
 
@@ -382,7 +433,12 @@
   }
 
   // 用意済みの音声(タイマー設定ごとに1つ)
-  var prepared = null; // { timer: number, url: string }
+  var prepared = null; // { timer: number, tone: string, url: string }
+
+  // 使う音色。テストモードでなければ、いつも 'a'
+  function currentTone() {
+    return settings.test ? settings.tone : 'a';
+  }
 
   function releasePrepared() {
     if (prepared) {
@@ -392,12 +448,12 @@
   }
 
   function prepareAudio(timer) {
-    if (prepared && prepared.timer === timer) return;
+    if (prepared && prepared.timer === timer && prepared.tone === currentTone()) return;
     releasePrepared();
     var seconds = timer === 0 ? CYCLE_SEC : timer * 60;
     var blob = buildWav(seconds);
     var url = URL.createObjectURL(blob);
-    prepared = { timer: timer, url: url };
+    prepared = { timer: timer, tone: currentTone(), url: url };
     audio.loop = timer === 0;
     audio.src = url;
   }
@@ -426,6 +482,8 @@
     btnMute.textContent = settings.muted ? '音 OFF' : '音 ON';
     btnMute.setAttribute('aria-pressed', settings.muted ? 'true' : 'false');
     selTimer.value = String(settings.timer);
+    btnTone.hidden = !(settings.test && (state === 'stopped' || state === 'error'));
+    btnTone.textContent = settings.tone === 'b' ? '音色 B' : '音色 A';
     messageEl.textContent = message;
   }
 
@@ -571,6 +629,13 @@
     updateControls();
   });
 
+  btnTone.addEventListener('click', function () {
+    if (!settings.test || (state !== 'stopped' && state !== 'error')) return;
+    settings.tone = settings.tone === 'b' ? 'a' : 'b';
+    saveSettings();
+    updateControls();
+  });
+
   // ---- 音声側の出来事に表示を合わせる ----
   audio.addEventListener('playing', function () {
     if (state === 'preparing' || state === 'paused') setState('playing');
@@ -659,6 +724,11 @@
 
   // ---- 初期化 ----
   loadSettings();
+  // ?test=1 / ?test=0 で開いたときは、テストモードを切り替えて保存する
+  if (testParam === '1' || testParam === '0') {
+    settings.test = testParam === '1';
+    saveSettings();
+  }
   audio.muted = settings.muted;
   setupMediaSession();
   setState('stopped');
