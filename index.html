@@ -169,6 +169,33 @@
     color: var(--muted);
     font-size: 13px;
   }
+  .pace-row { padding: 6px 0 2px; }
+  .pace-row .pace-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 15px;
+  }
+  .pace-row .pace-value { font-variant-numeric: tabular-nums; }
+  .pace-row input[type=range] {
+    width: 100%;
+    height: 36px;
+    margin: 2px 0 0;
+    accent-color: var(--accent);
+  }
+  .pace-sec {
+    color: var(--muted);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    margin: 4px 0 10px;
+  }
+  #btnPaceReset { width: 100%; }
+  #btnPaceReset:disabled {
+    color: var(--muted);
+    border-color: rgba(255,255,255,0.10);
+    opacity: 0.6;
+  }
   #settings .close-row {
     display: flex;
     justify-content: center;
@@ -199,6 +226,19 @@
       <fieldset>
         <legend>音色</legend>
         <div id="toneChoices"></div>
+      </fieldset>
+      <fieldset>
+        <legend>ペース</legend>
+        <div class="pace-row">
+          <div class="pace-head"><label for="rngBpm">1分あたりの回数</label><span id="bpmValue" class="pace-value"></span></div>
+          <input type="range" id="rngBpm" min="0" max="12" step="1">
+        </div>
+        <div class="pace-row">
+          <div class="pace-head"><label for="rngRatio">吐く長さ(吸うの何倍か)</label><span id="ratioValue" class="pace-value"></span></div>
+          <input type="range" id="rngRatio" min="0" max="5" step="1">
+        </div>
+        <div id="paceSec" class="pace-sec" aria-live="polite"></div>
+        <button id="btnPaceReset" type="button">おすすめに戻す(6回/分・黄金比)</button>
       </fieldset>
       <fieldset>
         <legend>タイマー</legend>
@@ -234,19 +274,23 @@
   // 1周期 = 吸う音 + 吸い終わりの無音 + 吐く音 + 一息(吐き終わりの無音)。
   // 今の型:1周期10秒を、黄金比(吸う:吐く = 1:1.618…)で分ける。無音は置かない。
   //   吸う 約3.82秒 → 吐く 約6.18秒 → すぐ次の吸う。
-  // 別の型の例:前の型(一息あり)は CYCLE_SEC 12、REST_AFTER_EXHALE_SEC 2(音の長さは今と同じ)。
-  //   その前の型は CYCLE_SEC 12、INHALE_TONE_SEC 5、REST_AFTER_INHALE_SEC 1、EXHALE_TONE_SEC 5、REST_AFTER_EXHALE_SEC 1。
-  // 4つの合計を CYCLE_SEC にそろえる。CYCLE_SEC は、タイマー(分)を割り切れる長さにする(10秒、12秒など)。
+  // 回数と倍率は、設定の画面で選ぶ(下の「ペース」)。タイマーは、時間にいちばん近い周期の数で終える。
   var GOLDEN_RATIO = (1 + Math.sqrt(5)) / 2;
-  var CYCLE_SEC = 10;
-  var REST_AFTER_INHALE_SEC = 0;   // 吸い終わりの無音(息を止める合図に読めないよう、今は置かない)
-  var REST_AFTER_EXHALE_SEC = 0;   // 一息(吐き終わりの無音)。今は置かない(吐き終わりに、すぐ次の吸う音)
-  var INHALE_TONE_SEC = (CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC) / (1 + GOLDEN_RATIO); // 約3.820秒
-  var EXHALE_TONE_SEC = CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC - INHALE_TONE_SEC;      // 約6.180秒
+  var REST_AFTER_INHALE_SEC = 0;   // 吸い終わりの無音(息を止める合図に読めないよう、置かない。第2版では0に固定)
+  var REST_AFTER_EXHALE_SEC = 0;   // 一息(吐き終わりの無音)。置かない(吐き終わりに、すぐ次の吸う音。第2版では0に固定)
+
+  // ---- ペース(仕様書 3. 操作、4. 音「ペースの範囲」) ----
+  // 1周期 = 60 ÷ 1分あたりの回数(サンプルの数で整数になる長さに丸める)。吸う = 1周期 ÷ (1 + 倍率)、吐く = 残り。
+  // おすすめは1つだけ:6回/分(1周期10秒)、吐く = 吸うの黄金比倍(吸う 約3.820秒 → 吐く 約6.180秒)。
+  var PACE_BPM_CHOICES = [4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10]; // 1分あたりの回数
+  var PACE_RATIO_CHOICES = [1, 1.2, 1.4, GOLDEN_RATIO, 1.8, 2];                // 吐く長さ(吸うの何倍か)
+  var RECOMMENDED_BPM = 6;
+  var RECOMMENDED_RATIO = GOLDEN_RATIO;
+
+  // 今のペースの秒数(applyPace で決める)
+  var CYCLE_SEC, INHALE_TONE_SEC, EXHALE_TONE_SEC;
   // 画面の区切り:吸う(円が広がる)= 吸う音 + 吸い終わりの無音、吐く(円が縮む)= 吐く音、一息(円は最小)
-  var INHALE_SEC = INHALE_TONE_SEC + REST_AFTER_INHALE_SEC;
-  var EXHALE_SEC = EXHALE_TONE_SEC;
-  var REST_SEC = REST_AFTER_EXHALE_SEC;
+  var INHALE_SEC, EXHALE_SEC, REST_SEC;
 
   // ---- 音の調整値(ここだけ変えれば音が変わる) ----
   // 低めのガムラン調。バチで、金属の鍵盤を1回たたく音。
@@ -307,6 +351,17 @@
   ];
   var DEFAULT_TONE = 'a';
 
+  function applyPace(bpm, ratio) {
+    var samples = Math.round(60 / bpm * SAMPLE_RATE);
+    CYCLE_SEC = samples / SAMPLE_RATE;
+    INHALE_TONE_SEC = (CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC) / (1 + ratio);
+    EXHALE_TONE_SEC = CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC - INHALE_TONE_SEC;
+    INHALE_SEC = INHALE_TONE_SEC + REST_AFTER_INHALE_SEC;
+    EXHALE_SEC = EXHALE_TONE_SEC;
+    REST_SEC = REST_AFTER_EXHALE_SEC;
+  }
+  applyPace(RECOMMENDED_BPM, RECOMMENDED_RATIO);
+
   var TIMER_CHOICES = [0, 1, 3, 5, 10, 15, 20, 30]; // 分。0 = タイマーなし
   var STORAGE_KEY = 'breathing-guide:v1';
   var STORAGE_VERSION = 2;          // 保存の形の版。版がなければ第1版の保存として読む(仕様書 5)
@@ -366,9 +421,26 @@
   var toneChoices = document.getElementById('toneChoices');
   var chkSound = document.getElementById('chkSound');
   var summaryEl = document.getElementById('summary');
+  var rngBpm = document.getElementById('rngBpm');
+  var rngRatio = document.getElementById('rngRatio');
+  var bpmValue = document.getElementById('bpmValue');
+  var ratioValue = document.getElementById('ratioValue');
+  var paceSec = document.getElementById('paceSec');
+  var btnPaceReset = document.getElementById('btnPaceReset');
 
   // ---- 設定(localStorage、失敗時はメモリ) ----
-  var settings = { muted: false, timer: 5, test: false, tone: DEFAULT_TONE };
+  var settings = { muted: false, timer: 5, test: false, tone: DEFAULT_TONE, bpm: RECOMMENDED_BPM, ratio: RECOMMENDED_RATIO };
+
+  // 保存された倍率を、選択肢の値に戻す(黄金比は 1.618 として保存する)。選択肢になければ -1
+  function ratioIndex(r) {
+    if (typeof r !== 'number') return -1;
+    for (var i = 0; i < PACE_RATIO_CHOICES.length; i++) if (Math.abs(PACE_RATIO_CHOICES[i] - r) < 0.001) return i;
+    return -1;
+  }
+
+  function isRecommendedPace() {
+    return settings.bpm === RECOMMENDED_BPM && ratioIndex(settings.ratio) === ratioIndex(RECOMMENDED_RATIO);
+  }
 
   function findTone(id) {
     for (var i = 0; i < TONES.length; i++) if (TONES[i].id === id) return TONES[i];
@@ -389,6 +461,9 @@
         // 更新で音が急に変わらないよう、ふつうのときは初期値にする。
         if (obj.version === STORAGE_VERSION || settings.test) settings.tone = obj.tone;
       }
+      // ペース(第1版の保存にはない。範囲の外なら、その項目だけおすすめ)
+      if (obj && PACE_BPM_CHOICES.indexOf(obj.bpm) !== -1) settings.bpm = obj.bpm;
+      if (obj && ratioIndex(obj.ratio) !== -1) settings.ratio = PACE_RATIO_CHOICES[ratioIndex(obj.ratio)];
     } catch (e) {
       // 読めなければ初期値のまま続ける
     }
@@ -402,7 +477,9 @@
         muted: settings.muted,
         timer: settings.timer,
         test: settings.test,
-        tone: settings.tone
+        tone: settings.tone,
+        bpm: settings.bpm,
+        ratio: Math.round(settings.ratio * 1000) / 1000
       }));
     } catch (e) {
       // 保存できなくても、メモリ上の値で動作を続ける
@@ -490,7 +567,7 @@
   // 1周期分の音(16bit)。周期の終わりは、吐く音が消え終わってゼロ(一息があれば無音)なので、末尾から先頭へ切れ目なくつながる。
   // タイマーありの最後の周期も、無音で終わるため、同じ1周期を使う。
   function buildCycle(tone) {
-    var N = CYCLE_SEC * SAMPLE_RATE;
+    var N = Math.round(CYCLE_SEC * SAMPLE_RATE);
     var mix = new Float64Array(N);
     if (tone === 'b') {
       addStrikeB(mix, 0, TONE_B.inhaleHz, INHALE_TONE_SEC);
@@ -524,13 +601,16 @@
   // 1周期は1つの Blob にし、それを何度も並べる(同じ中身を参照するだけで、
   // 時間分の配列はスクリプトでは作らない)。音声としては時間分の長さがあるため、
   // 消灯中などでスクリプトが動かなくても、再生終了で止まる。
+  var lastDuration = 0; // 最後に作った音声の長さ(秒)
   function buildWav(seconds) {
     if (failGenerateOnce) {
       failGenerateOnce = false;
       throw new Error('generation failure (test)');
     }
     var cycle = buildCycle(currentTone());
+    // 時間にいちばん近い周期の数(ちょうど半分は切り上げ。1以上)
     var count = Math.max(1, Math.round(seconds / CYCLE_SEC));
+    lastDuration = count * cycle.length / SAMPLE_RATE;
     var dataBytes = count * cycle.length * 2;
 
     var header = new ArrayBuffer(44);
@@ -556,7 +636,7 @@
   }
 
   // 用意済みの音声(タイマー設定ごとに1つ)
-  var prepared = null; // { timer: number, tone: string, url: string }
+  var prepared = null; // { timer: number, key: '音色/回数/倍率', url: string, duration: 秒 }
 
   // 使う音色。候補は、テストモードのときだけ使う
   function currentTone() {
@@ -573,12 +653,13 @@
   }
 
   function prepareAudio(timer) {
-    if (prepared && prepared.timer === timer && prepared.tone === currentTone()) return;
+    var key = currentTone() + '/' + settings.bpm + '/' + settings.ratio;
+    if (prepared && prepared.timer === timer && prepared.key === key) return;
     releasePrepared();
     var seconds = timer === 0 ? CYCLE_SEC : timer * 60;
     var blob = buildWav(seconds);
     var url = URL.createObjectURL(blob);
-    prepared = { timer: timer, tone: currentTone(), url: url };
+    prepared = { timer: timer, key: key, url: url, duration: lastDuration };
     audio.loop = timer === 0;
     audio.src = url;
   }
@@ -620,9 +701,25 @@
     return parts.join(' ・ ');
   }
 
+  function bpmLabel(bpm) {
+    return (bpm === Math.round(bpm) ? String(bpm) : bpm.toFixed(1)) + '回/分';
+  }
+
+  function ratioLabel(r) {
+    if (ratioIndex(r) === ratioIndex(GOLDEN_RATIO)) return '約1.62倍(黄金比)';
+    return r.toFixed(1) + '倍';
+  }
+
+  // 開始前の画面のペース。吐く長さがおすすめ(黄金比)と違うときだけ、倍率も添える
   function paceLabel() {
-    var perMin = 60 / CYCLE_SEC;
-    return (perMin === Math.round(perMin) ? String(perMin) : perMin.toFixed(1)) + '回/分';
+    var label = bpmLabel(settings.bpm);
+    if (ratioIndex(settings.ratio) !== ratioIndex(RECOMMENDED_RATIO)) label += '(吐く' + settings.ratio.toFixed(1) + '倍)';
+    return label;
+  }
+
+  function paceSecLabel() {
+    return '吸う ' + INHALE_SEC.toFixed(1) + '秒 ・ 吐く ' + EXHALE_SEC.toFixed(1) + '秒(1周期 ' +
+      (Math.round(CYCLE_SEC * 10) / 10) + '秒)';
   }
 
   // ---- 設定の画面 ----
@@ -654,6 +751,14 @@
     if (settingsEl.hidden) return;
     selTimer.value = String(settings.timer);
     chkSound.checked = !settings.muted;
+    rngBpm.value = String(PACE_BPM_CHOICES.indexOf(settings.bpm));
+    rngRatio.value = String(ratioIndex(settings.ratio));
+    bpmValue.textContent = bpmLabel(settings.bpm);
+    ratioValue.textContent = ratioLabel(settings.ratio);
+    rngBpm.setAttribute('aria-valuetext', bpmLabel(settings.bpm));
+    rngRatio.setAttribute('aria-valuetext', ratioLabel(settings.ratio));
+    paceSec.textContent = paceSecLabel();
+    btnPaceReset.disabled = isRecommendedPace();
     var selected = currentTone();
     var radios = toneChoices.querySelectorAll('input[name="tone"]');
     for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === selected;
@@ -727,7 +832,7 @@
       }
       if (state === 'paused') text = '';
       if (settings.timer > 0 && prepared && prepared.timer > 0) {
-        var left = Math.max(0, Math.ceil(prepared.timer * 60 - ct));
+        var left = Math.max(0, Math.ceil(prepared.duration - ct - 1e-6));
         remain = '残り ' + formatRemaining(left);
       }
     } else if (state === 'preparing') {
@@ -823,6 +928,32 @@
     saveSettings();
   });
 
+  function setPace(bpm, ratio) {
+    if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
+    settings.bpm = bpm;
+    settings.ratio = ratio;
+    applyPace(bpm, ratio);
+    updateMediaMetadata();
+    saveSettings();
+    updateSettingsForm();
+  }
+
+  rngBpm.addEventListener('input', function () {
+    var v = PACE_BPM_CHOICES[parseInt(rngBpm.value, 10)];
+    setPace(v === undefined ? RECOMMENDED_BPM : v, settings.ratio);
+  });
+
+  rngRatio.addEventListener('input', function () {
+    var v = PACE_RATIO_CHOICES[parseInt(rngRatio.value, 10)];
+    setPace(settings.bpm, v === undefined ? RECOMMENDED_RATIO : v);
+  });
+
+  btnPaceReset.addEventListener('click', function () {
+    setPace(RECOMMENDED_BPM, RECOMMENDED_RATIO);
+    // 押したボタンが押せなくなるため、読み上げの位置を回数のスライダーに移す
+    try { rngBpm.focus(); } catch (e) {}
+  });
+
   chkSound.addEventListener('change', function () {
     if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
     settings.muted = !chkSound.checked;
@@ -902,7 +1033,7 @@
     return sec === Math.round(sec) ? String(sec) : '約' + sec.toFixed(1);
   }
 
-  function setupMediaSession() {
+  function updateMediaMetadata() {
     if (!ms) return;
     try {
       if (typeof window.MediaMetadata === 'function') {
@@ -913,6 +1044,11 @@
         });
       }
     } catch (e) {}
+  }
+
+  function setupMediaSession() {
+    if (!ms) return;
+    updateMediaMetadata();
     try {
       ms.setActionHandler('play', function () {
         if (state === 'paused') resume();
@@ -936,6 +1072,7 @@
 
   // ---- 初期化 ----
   loadSettings();
+  applyPace(settings.bpm, settings.ratio);
   // ?test=1 / ?test=0 で開いたときは、テストモードを切り替えて保存する
   if (testParam === '1' || testParam === '0') {
     settings.test = testParam === '1';
