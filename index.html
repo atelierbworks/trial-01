@@ -354,11 +354,18 @@
   };
 
   // ---- 音色の一覧(仕様書 4. 音「音色の一覧」) ----
-  // 名前は、音の性質や楽器の名前だけにする(効き目を思わせる言葉は使わない)。多くても4つまで(候補を除く)。
+  // 名前は、音の性質や楽器の名前だけにする(効き目を思わせる言葉は使わない)。
   // candidate: true の音色は、テストモードのときだけ一覧に出す(採ると決めたら false にする)。
   var TONES = [
     { id: 'a', name: 'ガムラン やわらか', candidate: false },
-    { id: 'b', name: 'ガムラン うなり', candidate: false }
+    { id: 'b', name: 'ガムラン うなり', candidate: false },
+    // 第2版の段取り3で加えた音色。作り方は下の「加えた音色」
+    { id: 'pad', name: 'シンセ パッド', candidate: false },
+    { id: 'koto', name: '琴', candidate: false },
+    { id: 'bowl', name: 'シンギングボウル', candidate: false },
+    { id: 'kalimba', name: 'カリンバ', candidate: false },
+    { id: 'handpan', name: 'ハンドパン', candidate: false },
+    { id: 'orgel', name: 'オルゴール', candidate: false }
   ];
   var DEFAULT_TONE = 'a';
 
@@ -592,14 +599,156 @@
     }
   }
 
+  // ---- 加えた音色(仕様書 4「音色の一覧」) ----
+  // 高さは音色 A と同じ(吸う 約194Hz → 吐く 147Hz、約480セント)。楽器によって1オクターブ上げる(octave: 2)。
+  // gainDb:耳の感じ方(A特性)で測った大きさを、音色 A にそろえるための補正(試聴用の音声で測った値)。
+  // たたく・はじく音の partials:[周波数比, 大きさ, 消える速さの倍率(大きいほど早い), うなり(Hz), うなりの強さ]
+  var CANDIDATE_TONES = {
+    bowl: {      // シンギングボウル:鉢の成分(約1 : 2.7 : 5.2 : 8.4)を、ごく浅くうならせる。やわらかいバチ
+      octave: 1, gainDb: -1.3, attack: 0.04, click: 0.02, clickHz: 800, clickTau: 0.01,
+      partials: [[1, 1, 1, 0.6, 0.25], [2.71, 0.7, 1.6, 1.1, 0.3], [5.15, 0.25, 3, 1.7, 0.3], [8.4, 0.08, 5, 0, 0]]
+    },
+    handpan: {   // ハンドパン:1 : 2 : 3 に調律された鋼。手でたたく、やわらかい「とん」
+      octave: 1, gainDb: -0.7, attack: 0.012, click: 0.06, clickHz: 600, clickTau: 0.015,
+      partials: [[1, 1, 1, 0.4, 0.12], [2, 0.55, 1.4, 0, 0], [3, 0.3, 2, 0, 0], [4.02, 0.06, 3, 0, 0]]
+    },
+    kalimba: {   // カリンバ:はじいた金属の舌と、木の箱の響き。1オクターブ上
+      octave: 2, gainDb: -4.5, attack: 0.003, click: 0.05, clickHz: 2500, clickTau: 0.004,
+      partials: [[1, 1, 1, 0, 0], [2, 0.12, 2.5, 0, 0], [5.92, 0.18, 6, 0, 0]]
+    },
+    orgel: {     // オルゴール(低め):くしの歯をはじく音。1オクターブ上にとどめる
+      octave: 2, gainDb: -4.4, attack: 0.002, click: 0.02, clickHz: 4000, clickTau: 0.002,
+      partials: [[1, 1, 1, 0, 0], [5.4, 0.1, 4, 0, 0], [11.1, 0.03, 8, 0, 0]]
+    }
+  };
+  var KOTO_GAIN_DB = -3.6;  // 琴
+  var PAD_GAIN_DB = -1.5;   // シンセ パッド
+
+  // たたく・はじく音の共通形。基音は音色 A と同じ消え方(最後の RELEASE_SEC 秒を RELEASE_DB から同じ形で)
+  function addStruck(out, at, f, dur, c) {
+    var len = Math.round(dur * SAMPLE_RATE), hold = dur - RELEASE_SEC;
+    var tauF = hold / (-RELEASE_DB / 20 * Math.LN10), rel = Math.pow(10, RELEASE_DB / 20);
+    var rand = makeRandom(3), lp = 0, lpA = 1 - Math.exp(-2 * Math.PI * c.clickHz / SAMPLE_RATE);
+    var fadeLen = END_FADE_SEC * SAMPLE_RATE;
+    for (var i = 0; i < len; i++) {
+      var t = i / SAMPLE_RATE;
+      var e1 = t < hold ? Math.exp(-t / tauF) : rel * Math.exp(-(t - hold) / RELEASE_TAU);
+      var v = 0;
+      for (var m = 0; m < c.partials.length; m++) {
+        var pt = c.partials[m], fr = f * pt[0];
+        var e = pt[2] === 1 ? e1 : e1 * Math.exp(-t * (pt[2] - 1) / tauF);
+        v += pt[1] * e * Math.sin(2 * Math.PI * fr * t);
+        if (pt[4]) v += pt[4] * pt[1] * e * Math.sin(2 * Math.PI * (fr + pt[3]) * t + Math.PI - 2 * Math.PI * pt[3] * dur);
+      }
+      if (t < 0.08) {
+        lp += lpA * ((rand() * 2 - 1) - lp);
+        v += c.click * lp * Math.exp(-t / c.clickTau);
+      }
+      var a0 = Math.sin(Math.PI / 2 * t / c.attack), g = t < c.attack ? a0 * a0 : 1;
+      var left = len - i;
+      if (left < fadeLen) { var fd = Math.sin(Math.PI / 2 * left / fadeLen); g *= fd * fd; }
+      out[at + i] += v * g;
+    }
+  }
+
+  // 琴:はじいた弦。弦の長さの2割の位置ではじいた倍音(1〜12倍)、わずかな非調和。高い倍音ほど早く消える。
+  // 立ち上がりは速く(0.004秒)、ごく小さな「爪」の音。終わり方は音色 A と同じ。
+  function addKoto(out, at, f, dur) {
+    var len = Math.round(dur * SAMPLE_RATE), hold = dur - RELEASE_SEC;
+    var tauF = hold / (-RELEASE_DB / 20 * Math.LN10), rel = Math.pow(10, RELEASE_DB / 20);
+    var seed = 7, fadeLen = END_FADE_SEC * SAMPLE_RATE, H = 12, n;
+    var amp = [], cs = [], sn = [], dc = [], ds = [], dec = [], dk = [];
+    for (n = 1; n <= H; n++) {
+      var fn = f * n * Math.sqrt(1 + 0.00015 * n * n), w = 2 * Math.PI * fn / SAMPLE_RATE;
+      amp.push(Math.abs(Math.sin(n * Math.PI * 0.2)) / n * 0.9);
+      cs.push(1); sn.push(0); dc.push(Math.cos(w)); ds.push(Math.sin(w));
+      dec.push(1); dk.push(Math.exp(-0.35 * (n - 1) / SAMPLE_RATE));
+    }
+    for (var i = 0; i < len; i++) {
+      var t = i / SAMPLE_RATE;
+      var e1 = t < hold ? Math.exp(-t / tauF) : rel * Math.exp(-(t - hold) / RELEASE_TAU);
+      var v = 0;
+      for (n = 0; n < H; n++) {
+        v += amp[n] * e1 * dec[n] * sn[n];
+        var c2 = cs[n] * dc[n] - sn[n] * ds[n];
+        sn[n] = sn[n] * dc[n] + cs[n] * ds[n]; cs[n] = c2; dec[n] *= dk[n];
+      }
+      if (t < 0.03) { seed = (seed * 16807) % 2147483647; v += 0.15 * (seed / 2147483647 * 2 - 1) * Math.exp(-t / 0.006); }
+      var g = t < 0.004 ? Math.sin(Math.PI / 2 * t / 0.004) : 1;
+      var left = len - i;
+      if (left < fadeLen) { var fd = Math.sin(Math.PI / 2 * left / fadeLen); g *= fd * fd; }
+      out[at + i] += v * g;
+    }
+  }
+
+  // 円の大きさ(0 = 最小、1 = 最大)。周期の中の位置 phase(秒)から。円の動きと、シンセ パッドの満ち引きで使う
+  function breathLevel(phase) {
+    if (phase < INHALE_TONE_SEC) return curve(INHALE_CURVE, phase / INHALE_TONE_SEC);
+    if (phase < INHALE_SEC) return 1;
+    var shrinkSec = REST_MOTION === 'settle' ? EXHALE_SEC + REST_SEC : EXHALE_SEC;
+    return 1 - curve(EXHALE_CURVE, Math.min(1, (phase - INHALE_SEC) / shrinkSec));
+  }
+
+  // シンセ パッド:途切れない持続音。吸うで満ちて高い音へ、吐くで引いて低い音へ(高さは境目を中心に1.2秒で重ねて移す)。
+  // 主の1本に、少しずらした弱い2本を重ねる(うなりは浅く)。倍音は1〜6倍で、上ほど弱い。
+  // 周期の端で切れ目なくつながるよう、周波数は「1周期でちょうど整数回まわる」値に丸める。
+  function addPad(out) {
+    var N = out.length, T = N / SAMPLE_RATE, XF = 1.2;
+    var voices = [[1, 0, 0], [0.3, 0.3, 1.3], [0.3, -0.2, 2.6]];
+    var harm = [[1, 1.0], [2, 0.55], [3, 0.30], [4, 0.18], [5, 0.10], [6, 0.06]];
+    var q = function (hz) { return Math.round(hz * T) / T; };
+    var osc = [[], []];
+    [INHALE_HZ, EXHALE_HZ].forEach(function (f0, k) {
+      voices.forEach(function (vo) {
+        harm.forEach(function (h) {
+          var fr = q(f0) * h[0] + q(vo[1]), w = 2 * Math.PI * fr / SAMPLE_RATE, ph = vo[2] * h[0];
+          osc[k].push({ a: vo[0] * h[1], c: Math.cos(ph), s: Math.sin(ph), dc: Math.cos(w), ds: Math.sin(w) });
+        });
+      });
+    });
+    var up = function (x) { return Math.min(1, Math.max(0, (x + XF / 2) / XF)); };
+    for (var i = 0; i < N; i++) {
+      var t = i / SAMPLE_RATE, wIn;
+      if (t < INHALE_SEC / 2) wIn = up(t);
+      else if (t < INHALE_SEC + (T - INHALE_SEC) / 2) wIn = 1 - up(t - INHALE_SEC);
+      else wIn = up(t - T);
+      var gk = [Math.sin(wIn * Math.PI / 2), Math.cos(wIn * Math.PI / 2)], v = 0;
+      for (var k = 0; k < 2; k++) {
+        var bank = osc[k], sum = 0;
+        for (var m = 0; m < bank.length; m++) {
+          var o = bank[m];
+          sum += o.a * o.s;
+          var c2 = o.c * o.dc - o.s * o.ds;
+          o.s = o.s * o.dc + o.c * o.ds; o.c = c2;
+          if ((i & 4095) === 0) { var r = 1 / Math.sqrt(o.c * o.c + o.s * o.s); o.c *= r; o.s *= r; }
+        }
+        v += gk[k] * sum;
+      }
+      out[i] += (0.45 + 0.55 * breathLevel(t)) * v;
+    }
+  }
+
   // 1周期分の音(16bit)。周期の終わりは、吐く音が消え終わってゼロ(一息があれば無音)なので、末尾から先頭へ切れ目なくつながる。
   // タイマーありの最後の周期も、無音で終わるため、同じ1周期を使う。
   function buildCycle(tone) {
     var N = Math.round(CYCLE_SEC * SAMPLE_RATE);
     var mix = new Float64Array(N);
+    var extraDb = 0; // 候補の音色の、聞こえの大きさの補正
     if (tone === 'b') {
       addStrikeB(mix, 0, TONE_B.inhaleHz, INHALE_TONE_SEC);
       addStrikeB(mix, Math.round(INHALE_SEC * SAMPLE_RATE), TONE_B.exhaleHz, EXHALE_TONE_SEC);
+    } else if (tone === 'pad') {
+      addPad(mix);
+      extraDb = PAD_GAIN_DB;
+    } else if (tone === 'koto') {
+      addKoto(mix, 0, INHALE_HZ, INHALE_TONE_SEC);
+      addKoto(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_TONE_SEC);
+      extraDb = KOTO_GAIN_DB;
+    } else if (CANDIDATE_TONES[tone]) {
+      var c = CANDIDATE_TONES[tone];
+      addStruck(mix, 0, INHALE_HZ * c.octave, INHALE_TONE_SEC, c);
+      addStruck(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ * c.octave, EXHALE_TONE_SEC, c);
+      extraDb = c.gainDb;
     } else {
       addStrike(mix, 0, INHALE_HZ, INHALE_TONE_SEC);
       addStrike(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_TONE_SEC);
@@ -612,7 +761,7 @@
       for (var j = s0; j < s0 + win; j++) e += mix[j] * mix[j];
       loud = Math.max(loud, Math.sqrt(e / win));
     }
-    var gain = loud > 0 ? Math.pow(10, TONE_LOUD_DB / 20) * 32767 / loud : 0;
+    var gain = loud > 0 ? Math.pow(10, (TONE_LOUD_DB + extraDb) / 20) * 32767 / loud : 0;
 
     var cycle = new Int16Array(N);
     for (var n = 0; n < N; n++) {
@@ -912,21 +1061,12 @@
     if (state === 'playing' || state === 'paused') {
       ct = audio.currentTime || 0;
       var phase = ct % CYCLE_SEC;
-      if (phase < INHALE_TONE_SEC) {
-        scale = SCALE_MIN + (SCALE_MAX - SCALE_MIN) * curve(INHALE_CURVE, phase / INHALE_TONE_SEC);
-        text = '吸う';
-      } else if (phase < INHALE_SEC) {
-        // 吸ったあと止める:円は最大のまま。文字は出さない
-        scale = SCALE_MAX;
-        text = '';
-      } else {
-        // 吐く・一息:円が縮む。'settle' では吐くと一息を通して1本の曲線で縮め、'still' では吐くの間だけで縮める
-        var shrinkSec = REST_MOTION === 'settle' ? EXHALE_SEC + REST_SEC : EXHALE_SEC;
-        var x = Math.min(1, (phase - INHALE_SEC) / shrinkSec);
-        scale = SCALE_MAX - (SCALE_MAX - SCALE_MIN) * curve(EXHALE_CURVE, x);
-        // 文字は吐くの間だけ。一息の間は、何も読み上げない
-        text = phase < INHALE_SEC + EXHALE_SEC ? '吐く' : '';
-      }
+      // 円:吸うで広がり、吸ったあと止める間は最大のまま、吐く(と一息)で縮む(breathLevel)
+      scale = SCALE_MIN + (SCALE_MAX - SCALE_MIN) * breathLevel(phase);
+      // 文字は吸う・吐くの間だけ。止める間は、何も読み上げない
+      if (phase < INHALE_TONE_SEC) text = '吸う';
+      else if (phase < INHALE_SEC) text = '';
+      else text = phase < INHALE_SEC + EXHALE_SEC ? '吐く' : '';
       if (state === 'paused') text = '';
       if (settings.timer > 0 && prepared && prepared.timer > 0) {
         var left = Math.max(0, Math.ceil(prepared.duration - ct - 1e-6));
