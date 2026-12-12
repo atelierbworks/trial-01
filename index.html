@@ -139,15 +139,15 @@
 
   // ---- 呼吸の型(仕様書 4. 音) ----
   // 1周期 = 吸う音 + 吸い終わりの無音 + 吐く音 + 一息(吐き終わりの無音)。
-  // 今の型:1周期12秒。一息2秒を除いた10秒を、黄金比(吸う:吐く = 1:1.618…)で分ける。
-  //   吸う 約3.82秒 → 吐く 約6.18秒 → 一息 2秒。吸い終わりの後には、無音を置かない。
-  // 別の型の例(前の型):CYCLE_SEC 12、INHALE_TONE_SEC 5、REST_AFTER_INHALE_SEC 1、
-  //   EXHALE_TONE_SEC 5、REST_AFTER_EXHALE_SEC 1。
+  // 今の型:1周期10秒を、黄金比(吸う:吐く = 1:1.618…)で分ける。無音は置かない。
+  //   吸う 約3.82秒 → 吐く 約6.18秒 → すぐ次の吸う。
+  // 別の型の例:前の型(一息あり)は CYCLE_SEC 12、REST_AFTER_EXHALE_SEC 2(音の長さは今と同じ)。
+  //   その前の型は CYCLE_SEC 12、INHALE_TONE_SEC 5、REST_AFTER_INHALE_SEC 1、EXHALE_TONE_SEC 5、REST_AFTER_EXHALE_SEC 1。
   // 4つの合計を CYCLE_SEC にそろえる。CYCLE_SEC は、タイマー(分)を割り切れる長さにする(10秒、12秒など)。
   var GOLDEN_RATIO = (1 + Math.sqrt(5)) / 2;
-  var CYCLE_SEC = 12;
+  var CYCLE_SEC = 10;
   var REST_AFTER_INHALE_SEC = 0;   // 吸い終わりの無音(息を止める合図に読めないよう、今は置かない)
-  var REST_AFTER_EXHALE_SEC = 2;   // 一息(吐き終わりの無音)
+  var REST_AFTER_EXHALE_SEC = 0;   // 一息(吐き終わりの無音)。今は置かない(吐き終わりに、すぐ次の吸う音)
   var INHALE_TONE_SEC = (CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC) / (1 + GOLDEN_RATIO); // 約3.820秒
   var EXHALE_TONE_SEC = CYCLE_SEC - REST_AFTER_INHALE_SEC - REST_AFTER_EXHALE_SEC - INHALE_TONE_SEC;      // 約6.180秒
   // 画面の区切り:吸う(円が広がる)= 吸う音 + 吸い終わりの無音、吐く(円が縮む)= 吐く音、一息(円は最小)
@@ -318,7 +318,7 @@
     }
   }
 
-  // 1周期分の音(16bit)。周期の終わり(一息)は無音なので、末尾から先頭へ切れ目なくつながる。
+  // 1周期分の音(16bit)。周期の終わりは、吐く音が消え終わってゼロ(一息があれば無音)なので、末尾から先頭へ切れ目なくつながる。
   // タイマーありの最後の周期も、無音で終わるため、同じ1周期を使う。
   function buildCycle() {
     var N = CYCLE_SEC * SAMPLE_RATE;
