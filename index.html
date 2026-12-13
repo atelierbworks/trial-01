@@ -120,14 +120,21 @@
     padding: 6px 16px;
     min-height: 36px;
   }
-  /* 設定の画面(停止中だけ開ける) */
+  /* 設定の画面(停止中だけ開ける)。項目は見出しの行だけを並べ、押すと開く(1つずつ)。
+     「▶ 試聴」と「閉じる」は、下に固定する */
   #settings {
     position: fixed;
     inset: 0;
     z-index: 10;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
     background: #05070f;
-    padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  }
+  #settings .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: max(12px, env(safe-area-inset-top)) 16px 12px;
   }
   #settings .panel {
     width: min(100%, 420px);
@@ -137,9 +144,72 @@
     font-size: 18px;
     font-weight: normal;
     letter-spacing: 0.1em;
-    margin: 8px 0 20px;
+    margin: 4px 0 12px;
     text-align: center;
   }
+  .sec {
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 14px;
+    margin: 0 0 8px;
+  }
+  .sec-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 8px;
+  }
+  .sec-toggle {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    background: none;
+    border: none;
+    border-radius: 14px;
+    padding: 8px 14px;
+    text-align: left;
+  }
+  .sec-name { font-size: 16px; }
+  .sec-name::before {
+    content: '▸';
+    display: inline-block;
+    width: 1.1em;
+    color: var(--muted);
+  }
+  .sec-toggle[aria-expanded="true"] .sec-name::before { content: '▾'; }
+  .sec-value {
+    color: var(--muted);
+    font-size: 13px;
+    padding-left: 1.4em;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sec-reset {
+    flex: none;
+    font-size: 14px;
+    padding: 6px 12px;
+    min-height: 36px;
+    border-color: var(--accent);
+  }
+  .sec-reset:disabled {
+    color: var(--muted);
+    border-color: rgba(255,255,255,0.10);
+    opacity: 0.6;
+  }
+  .sec-body { padding: 0 16px 12px; }
+  .settings-bar {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    padding: 10px 16px max(16px, env(safe-area-inset-bottom));
+    border-top: 1px solid rgba(255,255,255,0.10);
+    background: #05070f;
+  }
+  .settings-bar button { min-width: 120px; }
   #settings h2:focus { outline: none; }
   fieldset {
     border: 1px solid rgba(255,255,255,0.12);
@@ -197,23 +267,11 @@
     font-size: 18px;
     line-height: 1;
   }
-  .pace-rec-note { text-align: center; margin: 6px 0 0; }
   .pace-sec {
     color: var(--muted);
     font-size: 13px;
     font-variant-numeric: tabular-nums;
     margin: 4px 0 10px;
-  }
-  #btnPaceReset { width: 100%; }
-  #btnPaceReset:disabled {
-    color: var(--muted);
-    border-color: rgba(255,255,255,0.10);
-    opacity: 0.6;
-  }
-  #settings .close-row {
-    display: flex;
-    justify-content: center;
-    margin-top: 8px;
   }
   [hidden] { display: none !important; }
 </style>
@@ -235,44 +293,55 @@
     <button id="btnSettings" class="small" type="button">設定</button>
   </div>
   <section id="settings" aria-labelledby="settingsTitle" hidden>
-    <div class="panel">
-      <h2 id="settingsTitle" tabindex="-1">設定</h2>
-      <fieldset>
-        <legend>音色</legend>
-        <div id="toneChoices"></div>
-      </fieldset>
-      <fieldset>
-        <legend>ペース</legend>
-        <div id="paceRows"></div>
-        <div id="paceSec" class="pace-sec"></div>
-        <button id="btnPaceReset" type="button">おすすめに戻す</button>
-        <div id="paceRecNote" class="pace-sec pace-rec-note"></div>
-      </fieldset>
-      <fieldset>
-        <legend>タイマー</legend>
-        <label class="choice">
-          <select id="selTimer" aria-label="タイマー">
-            <option value="0">タイマーなし</option>
-            <option value="1">1分</option>
-            <option value="3">3分</option>
-            <option value="5">5分</option>
-            <option value="10">10分</option>
-            <option value="15">15分</option>
-            <option value="20">20分</option>
-            <option value="30">30分</option>
-          </select>
-        </label>
-      </fieldset>
-      <fieldset>
-        <legend>音</legend>
-        <label class="choice"><input type="checkbox" id="chkSound"> 音を出す</label>
-      </fieldset>
-      <div class="close-row">
-        <button id="btnCloseSettings" class="primary" type="button">閉じる</button>
+    <div class="scroll">
+      <div class="panel">
+        <h2 id="settingsTitle" tabindex="-1">設定</h2>
+        <div class="sec" id="secTone">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyTone"><span class="sec-name">音色</span><span class="sec-value" id="valTone"></span></button>
+          </div>
+          <div class="sec-body" id="bodyTone" role="radiogroup" aria-label="音色" hidden>
+            <div id="toneChoices"></div>
+          </div>
+        </div>
+        <div class="sec" id="secPace">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyPace"><span class="sec-name">ペース</span><span class="sec-value" id="valPace"></span></button>
+            <button id="btnPaceReset" class="sec-reset" type="button" aria-label="ペースをおすすめに戻す">おすすめに戻す</button>
+          </div>
+          <div class="sec-body" id="bodyPace" hidden>
+            <div id="paceRows"></div>
+            <div id="paceSec" class="pace-sec"></div>
+            <div id="paceRecNote" class="pace-sec"></div>
+          </div>
+        </div>
+        <div class="sec" id="secTimer">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyTimer"><span class="sec-name">タイマー</span><span class="sec-value" id="valTimer"></span></button>
+          </div>
+          <div class="sec-body" id="bodyTimer" hidden>
+            <label class="choice">
+              <select id="selTimer" aria-label="タイマー"></select>
+            </label>
+          </div>
+        </div>
+        <div class="sec" id="secSound">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodySound"><span class="sec-name">音</span><span class="sec-value" id="valSound"></span></button>
+          </div>
+          <div class="sec-body" id="bodySound" hidden>
+            <label class="choice"><input type="checkbox" id="chkSound"> 音を出す</label>
+          </div>
+        </div>
       </div>
+    </div>
+    <div class="settings-bar">
+      <button id="btnPreview" type="button" aria-pressed="false">▶ 試聴</button>
+      <button id="btnCloseSettings" class="primary" type="button">閉じる</button>
     </div>
   </section>
   <audio id="audio" preload="auto" playsinline></audio>
+  <audio id="preview" preload="auto" playsinline></audio>
 
 <script>
 (function () {
@@ -455,6 +524,9 @@
   var paceRecNote = document.getElementById('paceRecNote');
   var paceSec = document.getElementById('paceSec');
   var btnPaceReset = document.getElementById('btnPaceReset');
+  var previewEl = document.getElementById('preview');
+  var btnPreview = document.getElementById('btnPreview');
+  var secToggles = settingsEl.querySelectorAll('.sec-toggle');
 
   // ---- 設定(localStorage、失敗時はメモリ) ----
   var settings = { muted: false, timer: 5, test: false, tone: DEFAULT_TONE, pace: copyPace(RECOMMENDED_PACE) };
@@ -812,6 +884,11 @@
     // 時間にいちばん近い周期の数(ちょうど半分は切り上げ。1以上)
     var count = Math.max(1, Math.round(seconds / CYCLE_SEC));
     lastDuration = count * cycle.length / SAMPLE_RATE;
+    return makeWav(cycle, count);
+  }
+
+  // 1周期(cycle)を count 回並べた WAV
+  function makeWav(cycle, count) {
     var dataBytes = count * cycle.length * 2;
 
     var header = new ArrayBuffer(44);
@@ -985,7 +1062,71 @@
     setPace(p);
   }
 
+  // ---- 試聴(仕様書 13.1) ----
+  // 今の設定で1回ぶん鳴らす。本番の再生とは別の audio 要素を使い、「音を出す」が OFF でも鳴らす。
+  var previewUrl = null;
+
+  function updatePreviewButton() {
+    var on = !!previewUrl;
+    btnPreview.textContent = on ? '■ 止める' : '▶ 試聴';
+    btnPreview.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  function stopPreview() {
+    if (!previewUrl) return;
+    try { previewEl.pause(); } catch (e) {}
+    previewEl.removeAttribute('src');
+    try { previewEl.load(); } catch (e) {}
+    try { URL.revokeObjectURL(previewUrl); } catch (e) {}
+    previewUrl = null;
+    updatePreviewButton();
+  }
+
+  function startPreview() {
+    stopPreview();
+    var blob;
+    try { blob = makeWav(buildCycle(currentTone()), 1); } catch (e) { return; }
+    previewUrl = URL.createObjectURL(blob);
+    previewEl.src = previewUrl;
+    previewEl.muted = false;
+    updatePreviewButton();
+    var url = previewUrl, pr = previewEl.play();
+    if (pr && typeof pr.then === 'function') pr.then(null, function () { if (previewUrl === url) stopPreview(); });
+  }
+
+  btnPreview.addEventListener('click', function () {
+    if (previewUrl) stopPreview(); else startPreview();
+  });
+  previewEl.addEventListener('ended', stopPreview);
+
   // ---- 設定の画面 ----
+  // 項目は1つずつ開く(開くと、ほかは閉じる)
+  function setOpenSection(toggle) {
+    for (var i = 0; i < secToggles.length; i++) {
+      var t = secToggles[i], open = t === toggle;
+      t.setAttribute('aria-expanded', open ? 'true' : 'false');
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !open;
+    }
+  }
+
+  for (var si = 0; si < secToggles.length; si++) {
+    secToggles[si].addEventListener('click', function () {
+      setOpenSection(this.getAttribute('aria-expanded') === 'true' ? null : this);
+    });
+  }
+
+  function timerLabel(v) { return v === 0 ? 'タイマーなし' : v + '分'; }
+
+  function buildTimerOptions() {
+    selTimer.textContent = '';
+    TIMER_CHOICES.forEach(function (v) {
+      var o = document.createElement('option');
+      o.value = String(v);
+      o.textContent = timerLabel(v);
+      selTimer.appendChild(o);
+    });
+  }
+
   function renderToneChoices() {
     toneChoices.textContent = '';
     var selected = currentTone();
@@ -1025,6 +1166,10 @@
     paceSec.textContent = paceSecLabel();
     paceRecNote.textContent = recNoteLabel();
     btnPaceReset.disabled = isRecommendedPace();
+    document.getElementById('valTone').textContent = findTone(currentTone()).name;
+    document.getElementById('valPace').textContent = paceLabel();
+    document.getElementById('valTimer').textContent = timerLabel(settings.timer);
+    document.getElementById('valSound').textContent = settings.muted ? '出さない' : '出す';
     var selected = currentTone();
     var radios = toneChoices.querySelectorAll('input[name="tone"]');
     for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === selected;
@@ -1042,6 +1187,7 @@
   function openSettings() {
     if (state !== 'stopped' && state !== 'error') return;
     renderToneChoices();
+    setOpenSection(null);
     settingsEl.hidden = false;
     setBehindInert(true);
     updateSettingsForm();
@@ -1050,6 +1196,7 @@
 
   function closeSettings(returnFocus) {
     if (settingsEl.hidden) return;
+    stopPreview();
     settingsEl.hidden = true;
     setBehindInert(false);
     if (returnFocus !== false) {
@@ -1185,12 +1332,15 @@
     var t = e.target && findTone(e.target.value);
     if (!t || (state !== 'stopped' && state !== 'error')) { updateSettingsForm(); return; }
     if (t.candidate && !settings.test) { updateSettingsForm(); return; }
+    stopPreview();
     settings.tone = t.id;
     saveSettings();
+    updateSettingsForm();
   });
 
   function setPace(pace) {
     if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
+    stopPreview();
     settings.pace = pace;
     applyPace(pace);
     updateMediaMetadata();
@@ -1200,15 +1350,17 @@
 
   btnPaceReset.addEventListener('click', function () {
     setPace(copyPace(RECOMMENDED_PACE));
-    // 押したボタンが押せなくなるため、読み上げの位置を「吸う」のスライダーに移す
-    try { paceInputs.inhale.range.focus(); } catch (e) {}
+    // 押したボタンが押せなくなるため、読み上げの位置を「ペース」の見出しに移す
+    try { document.querySelector('#secPace .sec-toggle').focus(); } catch (e) {}
   });
 
   chkSound.addEventListener('change', function () {
     if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
+    stopPreview();
     settings.muted = !chkSound.checked;
     audio.muted = settings.muted;
     saveSettings();
+    updateSettingsForm();
   });
 
   selTimer.addEventListener('change', function () {
@@ -1218,8 +1370,10 @@
     }
     var v = parseInt(selTimer.value, 10);
     if (TIMER_CHOICES.indexOf(v) === -1) v = 5;
+    stopPreview();
     settings.timer = v;
     saveSettings();
+    updateSettingsForm();
   });
 
   btnMute.addEventListener('click', function () {
@@ -1318,6 +1472,7 @@
   loadSettings();
   applyPace(settings.pace);
   buildPaceRows();
+  buildTimerOptions();
   // ?test=1 / ?test=0 で開いたときは、テストモードを切り替えて保存する
   if (testParam === '1' || testParam === '0') {
     settings.test = testParam === '1';
