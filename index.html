@@ -120,14 +120,21 @@
     padding: 6px 16px;
     min-height: 36px;
   }
-  /* 設定の画面(停止中だけ開ける) */
+  /* 設定の画面(停止中だけ開ける)。項目は見出しの行だけを並べ、押すと開く(1つずつ)。
+     「▶ 試聴」と「閉じる」は、下に固定する */
   #settings {
     position: fixed;
     inset: 0;
     z-index: 10;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
     background: #05070f;
-    padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  }
+  #settings .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: max(12px, env(safe-area-inset-top)) 16px 12px;
   }
   #settings .panel {
     width: min(100%, 420px);
@@ -137,21 +144,97 @@
     font-size: 18px;
     font-weight: normal;
     letter-spacing: 0.1em;
-    margin: 8px 0 20px;
+    margin: 4px 0 12px;
     text-align: center;
   }
-  #settings h2:focus { outline: none; }
-  fieldset {
+  .sec {
     border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 16px;
-    margin: 0 0 16px;
-    padding: 8px 16px 12px;
+    border-radius: 14px;
+    margin: 0 0 8px;
   }
-  legend {
+  .sec-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 8px;
+  }
+  .sec-toggle {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    background: none;
+    border: none;
+    border-radius: 14px;
+    padding: 8px 14px;
+    text-align: left;
+  }
+  .sec-name { font-size: 16px; }
+  .sec-name::before {
+    content: '▸';
+    display: inline-block;
+    width: 1.1em;
     color: var(--muted);
-    font-size: 14px;
-    padding: 0 6px;
   }
+  .sec-toggle[aria-expanded="true"] .sec-name::before { content: '▾'; }
+  .sec-value {
+    color: var(--muted);
+    font-size: 13px;
+    padding-left: 1.4em;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sec-reset {
+    flex: none;
+    font-size: 14px;
+    padding: 6px 12px;
+    min-height: 36px;
+    border-color: var(--accent);
+  }
+  .sec-reset:disabled {
+    color: var(--muted);
+    border-color: rgba(255,255,255,0.10);
+    opacity: 0.6;
+  }
+  .sec-body { padding: 0 16px 12px; }
+  .combo-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0;
+  }
+  .combo-row .combo-apply {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    padding: 8px 14px;
+  }
+  .combo-row .combo-apply[aria-current="true"] { border-color: var(--accent); }
+  .combo-row .combo-op {
+    flex: none;
+    font-size: 13px;
+    padding: 4px 8px;
+    min-height: 36px;
+    color: var(--muted);
+  }
+  #btnComboSave { width: 100%; margin-top: 6px; }
+  .settings-bar {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    padding: 10px 16px max(16px, env(safe-area-inset-bottom));
+    border-top: 1px solid rgba(255,255,255,0.10);
+    background: #05070f;
+  }
+  .settings-bar button { min-width: 120px; }
+  #settings h2:focus { outline: none; }
   label.choice {
     display: flex;
     align-items: center;
@@ -164,10 +247,6 @@
     height: 20px;
     margin: 0;
     accent-color: var(--accent);
-  }
-  .choice-note {
-    color: var(--muted);
-    font-size: 13px;
   }
   .pace-row { padding: 8px 0 2px; }
   .pace-row .pace-head {
@@ -197,23 +276,11 @@
     font-size: 18px;
     line-height: 1;
   }
-  .pace-rec-note { text-align: center; margin: 6px 0 0; }
   .pace-sec {
     color: var(--muted);
     font-size: 13px;
     font-variant-numeric: tabular-nums;
     margin: 4px 0 10px;
-  }
-  #btnPaceReset { width: 100%; }
-  #btnPaceReset:disabled {
-    color: var(--muted);
-    border-color: rgba(255,255,255,0.10);
-    opacity: 0.6;
-  }
-  #settings .close-row {
-    display: flex;
-    justify-content: center;
-    margin-top: 8px;
   }
   [hidden] { display: none !important; }
 </style>
@@ -235,44 +302,112 @@
     <button id="btnSettings" class="small" type="button">設定</button>
   </div>
   <section id="settings" aria-labelledby="settingsTitle" hidden>
-    <div class="panel">
-      <h2 id="settingsTitle" tabindex="-1">設定</h2>
-      <fieldset>
-        <legend>音色</legend>
-        <div id="toneChoices"></div>
-      </fieldset>
-      <fieldset>
-        <legend>ペース</legend>
-        <div id="paceRows"></div>
-        <div id="paceSec" class="pace-sec"></div>
-        <button id="btnPaceReset" type="button">おすすめに戻す</button>
-        <div id="paceRecNote" class="pace-sec pace-rec-note"></div>
-      </fieldset>
-      <fieldset>
-        <legend>タイマー</legend>
-        <label class="choice">
-          <select id="selTimer" aria-label="タイマー">
-            <option value="0">タイマーなし</option>
-            <option value="1">1分</option>
-            <option value="3">3分</option>
-            <option value="5">5分</option>
-            <option value="10">10分</option>
-            <option value="15">15分</option>
-            <option value="20">20分</option>
-            <option value="30">30分</option>
-          </select>
-        </label>
-      </fieldset>
-      <fieldset>
-        <legend>音</legend>
-        <label class="choice"><input type="checkbox" id="chkSound"> 音を出す</label>
-      </fieldset>
-      <div class="close-row">
-        <button id="btnCloseSettings" class="primary" type="button">閉じる</button>
+    <div class="scroll">
+      <div class="panel">
+        <h2 id="settingsTitle" tabindex="-1">設定</h2>
+        <div class="sec" id="secCombo">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyCombo"><span class="sec-name">保存した組み合わせ</span><span class="sec-value" id="valCombo"></span></button>
+          </div>
+          <div class="sec-body" id="bodyCombo" hidden>
+            <div id="comboList"></div>
+            <button id="btnComboSave" type="button">今の設定を保存</button>
+            <div class="pace-sec" id="comboNote"></div>
+          </div>
+        </div>
+        <div class="sec" id="secTone">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyTone"><span class="sec-name">音色</span><span class="sec-value" id="valTone"></span></button>
+          </div>
+          <div class="sec-body" id="bodyTone" role="radiogroup" aria-label="音色" hidden>
+            <div id="toneChoices"></div>
+          </div>
+        </div>
+        <div class="sec" id="secMode">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyMode"><span class="sec-name">鳴らし方</span><span class="sec-value" id="valMode"></span></button>
+          </div>
+          <div class="sec-body" id="bodyMode" hidden>
+            <div role="radiogroup" aria-label="鳴らし方">
+              <label class="choice"><input type="radio" name="mode" value="breath"> 呼吸に合わせる</label>
+              <label class="choice"><input type="radio" name="mode" value="interval"> 間をあけて鳴らす</label>
+            </div>
+            <div id="intervalBlock">
+              <div class="pace-row">
+                <div class="pace-head"><label for="rngInterval">間隔</label><span class="pace-value" id="intervalValue"></span></div>
+                <div class="pace-ctrl">
+                  <button id="btnIntervalDown" type="button" aria-label="間隔を1秒短く">−</button>
+                  <input type="range" id="rngInterval" min="10" max="60" step="1">
+                  <button id="btnIntervalUp" type="button" aria-label="間隔を1秒長く">+</button>
+                </div>
+              </div>
+              <div role="radiogroup" aria-label="鳴らす音" id="noteChoices"></div>
+            </div>
+          </div>
+        </div>
+        <div class="sec" id="secPace">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyPace"><span class="sec-name">ペース</span><span class="sec-value" id="valPace"></span></button>
+            <button id="btnPaceReset" class="sec-reset" type="button" aria-label="ペースをおすすめに戻す">おすすめに戻す</button>
+          </div>
+          <div class="sec-body" id="bodyPace" hidden>
+            <div id="paceRows"></div>
+            <div id="paceSec" class="pace-sec"></div>
+            <div id="paceRecNote" class="pace-sec"></div>
+          </div>
+        </div>
+        <div class="sec" id="secPitch">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyPitch"><span class="sec-name">高さ</span><span class="sec-value" id="valPitch"></span></button>
+            <button id="btnPitchReset" class="sec-reset" type="button" aria-label="高さをおすすめに戻す">おすすめに戻す</button>
+          </div>
+          <div class="sec-body" id="bodyPitch" hidden>
+            <div class="pace-row">
+              <div class="pace-head"><label for="rngPitch">高さ</label><span class="pace-value" id="pitchValue"></span></div>
+              <div class="pace-ctrl">
+                <button id="btnPitchDown" type="button" aria-label="高さを半音下げる">−</button>
+                <input type="range" id="rngPitch" min="-5" max="7" step="1">
+                <button id="btnPitchUp" type="button" aria-label="高さを半音上げる">+</button>
+              </div>
+            </div>
+            <div class="pace-sec">吸う・吐くの2つの音を、差を保ったまま上げ下げします</div>
+          </div>
+        </div>
+        <div class="sec" id="secTimer">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyTimer"><span class="sec-name">タイマー</span><span class="sec-value" id="valTimer"></span></button>
+          </div>
+          <div class="sec-body" id="bodyTimer" hidden>
+            <label class="choice"><input type="checkbox" id="chkNoTimer"> タイマーなし</label>
+            <div class="pace-row">
+              <div class="pace-head"><label for="rngTimer">時間</label><span class="pace-value" id="timerValue"></span></div>
+              <div class="pace-ctrl">
+                <button id="btnTimerDown" type="button" aria-label="タイマーを1分短く">−</button>
+                <input type="range" id="rngTimer" min="1" max="60" step="1">
+                <button id="btnTimerUp" type="button" aria-label="タイマーを1分長く">+</button>
+              </div>
+            </div>
+            <label class="choice"><input type="checkbox" id="chkFade"> 終わりに向けて小さくする</label>
+            <div class="pace-sec" id="fadeNote"></div>
+          </div>
+        </div>
+        <div class="sec" id="secSound">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodySound"><span class="sec-name">音</span><span class="sec-value" id="valSound"></span></button>
+          </div>
+          <div class="sec-body" id="bodySound" hidden>
+            <label class="choice"><input type="checkbox" id="chkSound"> 音を出す</label>
+          </div>
+        </div>
       </div>
+    </div>
+    <div class="settings-bar">
+      <button id="btnPreview" type="button" aria-pressed="false">▶ 試聴</button>
+      <button id="btnCloseSettings" class="primary" type="button">閉じる</button>
     </div>
   </section>
   <audio id="audio" preload="auto" playsinline></audio>
+  <audio id="preview" preload="auto" playsinline></audio>
 
 <script>
 (function () {
@@ -364,19 +499,25 @@
 
   // ---- 音色の一覧(仕様書 4. 音「音色の一覧」) ----
   // 名前は、音の性質や楽器の名前だけにする(効き目を思わせる言葉は使わない)。
-  // candidate: true の音色は、テストモードのときだけ一覧に出す(採ると決めたら false にする)。
   var TONES = [
-    { id: 'a', name: 'ガムラン やわらか', candidate: false },
-    { id: 'b', name: 'ガムラン うなり', candidate: false },
+    { id: 'a', name: 'ガムラン やわらか' },
+    { id: 'b', name: 'ガムラン うなり' },
     // 第2版の段取り3で加えた音色。作り方は下の「加えた音色」
-    { id: 'pad', name: 'シンセ パッド', candidate: false },
-    { id: 'koto', name: '琴', candidate: false },
-    { id: 'bowl', name: 'シンギングボウル', candidate: false },
-    { id: 'kalimba', name: 'カリンバ', candidate: false },
-    { id: 'handpan', name: 'ハンドパン', candidate: false },
-    { id: 'orgel', name: 'オルゴール', candidate: false }
+    { id: 'pad', name: 'シンセ パッド' },
+    { id: 'koto', name: '琴' },
+    { id: 'bowl', name: 'シンギングボウル' },
+    { id: 'kalimba', name: 'カリンバ' },
+    { id: 'handpan', name: 'ハンドパン' },
+    { id: 'orgel', name: 'オルゴール' }
   ];
   var DEFAULT_TONE = 'a';
+
+  // ---- 音の高さ(仕様書 13.2) ----
+  // 吸う・吐くの2つの音を、差を保ったまま半音きざみで上げ下げする。すべての音色の周波数に 2^(高さ/12) を掛ける。
+  var PITCH_MIN = -5;              // 吐く音 約110Hz(低すぎると、スマホのスピーカーで聞こえにくい)
+  var PITCH_MAX = 7;               // 吐く音 約220Hz(以前の試聴で、高すぎると細く感じた)
+  var PITCH_RATIO = 1;             // 今の高さの倍率(applyPitch で決める)
+  function applyPitch(n) { PITCH_RATIO = Math.pow(2, n / 12); }
 
   // 1周期は、サンプルの数で整数になる長さに丸める(丸めの差は、吐く音で受ける)
   function applyPace(pace) {
@@ -392,9 +533,22 @@
   }
   applyPace(RECOMMENDED_PACE);
 
-  var TIMER_CHOICES = [0, 1, 3, 5, 10, 15, 20, 30]; // 分。0 = タイマーなし
+  // タイマー(分、1分きざみ。0 = タイマーなし)。時間が来たら、その呼吸(音)の終わりまで続けて終える
+  var TIMER_MIN = 1, TIMER_MAX = 60, TIMER_DEFAULT = 5;
+
+  // ---- 鳴らし方(仕様書 13.3) ----
+  // 'breath' = 呼吸に合わせる、'interval' = 間をあけて鳴らす(1つの音を、決めた間隔で)
+  var INTERVAL_MIN = 10, INTERVAL_MAX = 60, INTERVAL_DEFAULT = 20; // 間隔(秒、1秒きざみ)
+  var NOTE_CHOICES = [['low', '低い音'], ['high', '高い音'], ['alt', '交互']];
+  // 終わりに向けて小さくする:タイマーの最後の FADE_PART(長くても FADE_MAX_SEC 秒)で、FADE_END_DB まで下げる
+  var FADE_PART = 0.25;
+  var FADE_MAX_SEC = 600;
+  var FADE_END_DB = -40;           // 終わりの大きさ(始めより40dB 小さい。ほぼ聞こえない)
+  // 自分の組み合わせ(仕様書 13.4)
+  var COMBO_MAX = 5;               // 保存できる数
+  var COMBO_NAME_MAX = 20;         // 名前の長さ(文字)
   var STORAGE_KEY = 'breathing-guide:v1';
-  var STORAGE_VERSION = 2;          // 保存の形の版。版がなければ第1版の保存として読む(仕様書 5)
+  var STORAGE_VERSION = 3;          // 保存の形の版。版がなければ第1版の保存として読む(仕様書 5)
 
   // ---- 円の動き(仕様書 2. 画面) ----
   var SCALE_MIN = 0.45;            // 円の大きさ(最小・最大の拡大率)
@@ -409,18 +563,12 @@
   // 一息の間の円:'settle'(吐くの縮みが、気づかないほどゆっくり続いて、一息の終わりに最小で止まる)、
   //   'still'(吐くの終わりで最小になり、一息の間は止まったまま)
   var REST_MOTION = 'settle';
+  var DIM_OPACITY = 0.45;          // 間をあけて鳴らすときの、円の明るさ(静止)
 
   // ---- 「吸う」「吐く」の文字 ----
   // 使用中は画面に出さない(読み上げ用には残す)。ズレの測定のときだけ、URL に ?label=1 を付けて出す。
   var SHOW_LABEL = false;
   try { SHOW_LABEL = new URLSearchParams(location.search).get('label') === '1'; } catch (e) { SHOW_LABEL = false; }
-
-  // ---- テストモード(音色の候補を試す) ----
-  // URL の末尾に ?test=1 を付けて一度開くと、テストモードになる(端末に保存され、次からは付けなくてよい)。
-  // ?test=0 で開くと、ふつうに戻る。テストモードのときだけ、設定の画面の音色の一覧に、候補が加わる。
-  // ふつうのときに、選んでいたのが候補なら、初期値の音色を使う。
-  var testParam = null;
-  try { testParam = new URLSearchParams(location.search).get('test'); } catch (e) { testParam = null; }
 
   // ---- 例外を意図的に起こすための指定(試験用) ----
   // ?fail=generate : 1回目の音声生成を失敗させる(再試行で成功する)
@@ -442,7 +590,10 @@
   var btnRetry = document.getElementById('btnRetry');
   var btnResume = document.getElementById('btnResume');
   var btnStop = document.getElementById('btnStop');
-  var selTimer = document.getElementById('selTimer');
+  var chkNoTimer = document.getElementById('chkNoTimer');
+  var rngTimer = document.getElementById('rngTimer');
+  var btnTimerDown = document.getElementById('btnTimerDown');
+  var btnTimerUp = document.getElementById('btnTimerUp');
   var btnMute = document.getElementById('btnMute');
   var btnSettings = document.getElementById('btnSettings');
   var btnCloseSettings = document.getElementById('btnCloseSettings');
@@ -455,9 +606,40 @@
   var paceRecNote = document.getElementById('paceRecNote');
   var paceSec = document.getElementById('paceSec');
   var btnPaceReset = document.getElementById('btnPaceReset');
+  var previewEl = document.getElementById('preview');
+  var rngPitch = document.getElementById('rngPitch');
+  var rngInterval = document.getElementById('rngInterval');
+  var btnIntervalDown = document.getElementById('btnIntervalDown');
+  var btnIntervalUp = document.getElementById('btnIntervalUp');
+  var noteChoices = document.getElementById('noteChoices');
+  var intervalBlock = document.getElementById('intervalBlock');
+  var chkFade = document.getElementById('chkFade');
+  var comboList = document.getElementById('comboList');
+  var btnComboSave = document.getElementById('btnComboSave');
+  var btnPitchDown = document.getElementById('btnPitchDown');
+  var btnPitchUp = document.getElementById('btnPitchUp');
+  var btnPitchReset = document.getElementById('btnPitchReset');
+  var btnPreview = document.getElementById('btnPreview');
+  var secToggles = settingsEl.querySelectorAll('.sec-toggle');
 
   // ---- 設定(localStorage、失敗時はメモリ) ----
-  var settings = { muted: false, timer: 5, test: false, tone: DEFAULT_TONE, pace: copyPace(RECOMMENDED_PACE) };
+  var settings = { muted: false, timer: TIMER_DEFAULT, tone: DEFAULT_TONE, pace: copyPace(RECOMMENDED_PACE), pitch: 0,
+    mode: 'breath', interval: INTERVAL_DEFAULT, note: 'low', fadeOut: false, combos: [] };
+
+  // 保存から読むタイマー:0 か、1〜60 の整数。60を超える整数(以前のテストモードの90分)は60にする。ほかは null
+  function readTimer(v) {
+    if (typeof v !== 'number' || Math.round(v) !== v || v < 0) return null;
+    return Math.min(TIMER_MAX, v);
+  }
+  var lastTimerMinutes = TIMER_DEFAULT; // 「タイマーなし」を外したときに戻す分数
+  function validInterval(v) {
+    return typeof v === 'number' && Math.round(v) === v && v >= INTERVAL_MIN && v <= INTERVAL_MAX;
+  }
+  function validNote(v) { return v === 'low' || v === 'high' || v === 'alt'; }
+
+  function validPitch(v) {
+    return typeof v === 'number' && Math.round(v) === v && v >= PITCH_MIN && v <= PITCH_MAX;
+  }
 
   function copyPace(p) {
     return { inhale: p.inhale, holdIn: p.holdIn, exhale: p.exhale, holdOut: p.holdOut };
@@ -477,6 +659,58 @@
     return null;
   }
 
+  function roundPace(p) {
+    return {
+      inhale: Math.round(p.inhale * 10000) / 10000,
+      holdIn: Math.round(p.holdIn * 10000) / 10000,
+      exhale: Math.round(p.exhale * 10000) / 10000,
+      holdOut: Math.round(p.holdOut * 10000) / 10000
+    };
+  }
+
+  // ---- 自分の組み合わせ(仕様書 13.4) ----
+  // 音色、ペース、高さ、鳴らし方(間隔、鳴らす音)、終わりに向けて小さくする、タイマーを、名前を付けて保存する
+  var COMBO_KEYS = ['tone', 'pitch', 'mode', 'interval', 'note', 'fadeOut', 'timer'];
+
+  function comboFromSettings(name) {
+    return { name: name, tone: currentTone(), pace: copyPace(settings.pace), pitch: settings.pitch, mode: settings.mode,
+      interval: settings.interval, note: settings.note, fadeOut: settings.fadeOut, timer: settings.timer };
+  }
+
+  function cleanName(v) {
+    return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, COMBO_NAME_MAX) : '';
+  }
+
+  // 保存から読む。おかしな値の組み合わせは捨てる
+  function readCombo(o) {
+    if (!o || typeof o !== 'object') return null;
+    var name = cleanName(o.name);
+    if (!name || !findTone(o.tone) || !validPitch(o.pitch) || (o.mode !== 'breath' && o.mode !== 'interval') ||
+        !validInterval(o.interval) || !validNote(o.note) || typeof o.fadeOut !== 'boolean' || readTimer(o.timer) === null ||
+        !o.pace || typeof o.pace !== 'object') return null;
+    var pace = {};
+    for (var i = 0; i < PACE_ITEMS.length; i++) {
+      var it = PACE_ITEMS[i];
+      if (!validPaceValue(it, o.pace[it.key])) return null;
+      pace[it.key] = o.pace[it.key];
+    }
+    if (isRecommendedPace(pace)) pace = copyPace(RECOMMENDED_PACE);
+    return { name: name, tone: o.tone, pace: pace, pitch: o.pitch, mode: o.mode, interval: o.interval,
+      note: o.note, fadeOut: o.fadeOut, timer: readTimer(o.timer) };
+  }
+
+  // 今の設定と同じ組み合わせ(なければ null)
+  function matchedCombo() {
+    var cur = comboFromSettings('');
+    for (var i = 0; i < settings.combos.length; i++) {
+      var c = settings.combos[i], same = true;
+      COMBO_KEYS.forEach(function (k) { if (c[k] !== cur[k]) same = false; });
+      PACE_ITEMS.forEach(function (it) { if (Math.abs(c.pace[it.key] - cur.pace[it.key]) > 0.001) same = false; });
+      if (same) return c;
+    }
+    return null;
+  }
+
   function loadSettings() {
     try {
       if (failStorage) throw new Error('storage disabled for test');
@@ -484,12 +718,12 @@
       if (!raw) return;
       var obj = JSON.parse(raw);
       if (obj && typeof obj.muted === 'boolean') settings.muted = obj.muted;
-      if (obj && TIMER_CHOICES.indexOf(obj.timer) !== -1) settings.timer = obj.timer;
-      if (obj && typeof obj.test === 'boolean') settings.test = obj.test;
+      if (obj && readTimer(obj.timer) !== null) settings.timer = readTimer(obj.timer);
+      if (settings.timer > 0) lastTimerMinutes = settings.timer;
       if (obj && findTone(obj.tone)) {
-        // 第1版の保存(版なし)では、ふつうのときは保存された音色にかかわらず音色 A が鳴っていた。
-        // 更新で音が急に変わらないよう、ふつうのときは初期値にする。
-        if (obj.version === STORAGE_VERSION || settings.test) settings.tone = obj.tone;
+        // 第1版の保存(版なし)では、保存された音色にかかわらず音色 A が鳴っていた(テストモードを除く)。
+        // 更新で音が急に変わらないよう、初期値にする。古い保存の test の項目は、読まない(第3版でテストモードを外した)。
+        if (obj.version >= 2) settings.tone = obj.tone;
       }
       // ペース(第1版の保存にはない。範囲の外なら、その項目だけおすすめ)
       var pace = copyPace(RECOMMENDED_PACE);
@@ -504,6 +738,15 @@
       }
       // おすすめとほぼ同じなら、おすすめそのものにそろえる(保存のときの丸めの差をなくす)
       settings.pace = isRecommendedPace(pace) ? copyPace(RECOMMENDED_PACE) : pace;
+      // 版3で加えた項目(版2までの保存にはない。おかしな値なら初期値)
+      if (obj && validPitch(obj.pitch)) settings.pitch = obj.pitch;
+      if (obj && (obj.mode === 'breath' || obj.mode === 'interval')) settings.mode = obj.mode;
+      if (obj && validInterval(obj.interval)) settings.interval = obj.interval;
+      if (obj && validNote(obj.note)) settings.note = obj.note;
+      if (obj && typeof obj.fadeOut === 'boolean') settings.fadeOut = obj.fadeOut;
+      if (obj && Array.isArray(obj.combos)) {
+        settings.combos = obj.combos.map(readCombo).filter(function (c) { return c; }).slice(0, COMBO_MAX);
+      }
     } catch (e) {
       // 読めなければ初期値のまま続ける
     }
@@ -516,14 +759,19 @@
         version: STORAGE_VERSION,
         muted: settings.muted,
         timer: settings.timer,
-        test: settings.test,
         tone: settings.tone,
-        pace: {
-          inhale: Math.round(settings.pace.inhale * 10000) / 10000,
-          holdIn: Math.round(settings.pace.holdIn * 10000) / 10000,
-          exhale: Math.round(settings.pace.exhale * 10000) / 10000,
-          holdOut: Math.round(settings.pace.holdOut * 10000) / 10000
-        }
+        pace: roundPace(settings.pace),
+        pitch: settings.pitch,
+        mode: settings.mode,
+        interval: settings.interval,
+        note: settings.note,
+        fadeOut: settings.fadeOut,
+        combos: settings.combos.map(function (c) {
+          var o = {}; COMBO_KEYS.forEach(function (k) { o[k] = c[k]; });
+          o.name = c.name;
+          o.pace = roundPace(c.pace);
+          return o;
+        })
       }));
     } catch (e) {
       // 保存できなくても、メモリ上の値で動作を続ける
@@ -563,17 +811,31 @@
     };
   }
 
+  // 間をあけて鳴らすときの計画(仕様書 13.3)。鳴り始めの減り方(RING_HEAD_TAU)のまま、自然に減って消える。
+  // 中ほどの下限と、終わりに合わせた消え方はかけない。最後の END_FADE_SEC 秒で、ゼロまで下げるだけ。
+  // until:これより後は、いちばん遅い成分も10万分の1より小さく、16bit では0になるため、計算を省く
+  function naturalPlan(dur) {
+    return {
+      hold: dur,
+      until: RING_HEAD_TAU * Math.log(1e5),
+      fadeSec: END_FADE_SEC,
+      warp: function (t) { return t; },
+      release: function () { return 1; }
+    };
+  }
+
   // 1回たたいた音(長さ dur 秒)を out の at サンプル目から足す。
   // 各揺らぎは、鳴り終わりでちょうど谷(しぼむところ)に来るようにそろえ、終わりが「ぶつっ」と切れないようにする。
-  function addStrike(out, at, freq, dur) {
+  function addStrike(out, at, freq, dur, plan) {
     var len = Math.round(dur * SAMPLE_RATE);
-    var plan = ringPlan(dur);
+    plan = plan || ringPlan(dur);
+    var stop = plan.until ? Math.min(len, Math.round(plan.until * SAMPLE_RATE)) : len;
     var k = RING_HEAD_TAU / BAR_MODES[0][2];                       // ほかの成分も、基音と同じ割合で
     var fadeLen = plan.fadeSec * SAMPLE_RATE;
     var rand = makeRandom(THOCK_SEED);
     var lpA = 1 - Math.exp(-2 * Math.PI * 2000 / SAMPLE_RATE);
     var hp = 0, hpPrev = 0, lp1 = 0, lp2 = 0;
-    for (var i = 0; i < len; i++) {
+    for (var i = 0; i < stop; i++) {
       var t = i / SAMPLE_RATE;
       var tw = plan.warp(t), rl = plan.release(t);
       var v = 0;
@@ -610,7 +872,9 @@
     var len = Math.round(dur * SAMPLE_RATE);
     var k = Math.min(1, (dur / Math.log(TONE_B.decayRatio)) / TONE_B.modes[0][2]); // 鳴る長さの終わりで約30dB 小さくなるよう、時定数を縮める
     var phase = Math.PI - 2 * Math.PI * TONE_B.ombakHz * dur;                      // 鳴り終わりで揺らぎの谷
-    for (var i = 0; i < len; i++) {
+    // いちばん遅い成分が10万分の1より小さくなった後は、16bit では0になるため、計算を省く(長い音だけで効く)
+    var stop = Math.min(len, Math.round(TONE_B.modes[0][2] * k * Math.log(1e5) * SAMPLE_RATE));
+    for (var i = 0; i < stop; i++) {
       var t = i / SAMPLE_RATE;
       var att = t < TONE_B.malletSec ? Math.sin(Math.PI / 2 * t / TONE_B.malletSec) : 1;
       var v = 0;
@@ -651,11 +915,13 @@
   var PAD_GAIN_DB = -1.0;   // シンセ パッド
 
   // たたく・はじく音の共通形。響かせ方は音色 A と同じ決まり(ringPlan)
-  function addStruck(out, at, f, dur, c) {
-    var len = Math.round(dur * SAMPLE_RATE), plan = ringPlan(dur);
+  function addStruck(out, at, f, dur, c, plan) {
+    var len = Math.round(dur * SAMPLE_RATE);
+    plan = plan || ringPlan(dur);
+    var stop = plan.until ? Math.min(len, Math.round(plan.until * SAMPLE_RATE)) : len;
     var rand = makeRandom(3), lp = 0, lpA = 1 - Math.exp(-2 * Math.PI * c.clickHz / SAMPLE_RATE);
     var fadeLen = plan.fadeSec * SAMPLE_RATE;
-    for (var i = 0; i < len; i++) {
+    for (var i = 0; i < stop; i++) {
       var t = i / SAMPLE_RATE;
       var tw = plan.warp(t), rl = plan.release(t);
       var v = 0;
@@ -678,8 +944,10 @@
 
   // 琴:はじいた弦。弦の長さの2割の位置ではじいた倍音(1〜12倍)、わずかな非調和。高い倍音ほど早く消える。
   // 立ち上がりは速く(0.004秒)、ごく小さな「爪」の音。響かせ方は音色 A と同じ決まり(ringPlan)。
-  function addKoto(out, at, f, dur) {
-    var len = Math.round(dur * SAMPLE_RATE), plan = ringPlan(dur);
+  function addKoto(out, at, f, dur, plan) {
+    var len = Math.round(dur * SAMPLE_RATE);
+    plan = plan || ringPlan(dur);
+    var stop = plan.until ? Math.min(len, Math.round(plan.until * SAMPLE_RATE)) : len;
     var seed = 7, fadeLen = plan.fadeSec * SAMPLE_RATE, H = 12, n;
     var amp = [], cs = [], sn = [], dc = [], ds = [], dec = [], dk = [];
     for (n = 1; n <= H; n++) {
@@ -688,7 +956,7 @@
       cs.push(1); sn.push(0); dc.push(Math.cos(w)); ds.push(Math.sin(w));
       dec.push(1); dk.push(Math.exp(-0.35 * (n - 1) / SAMPLE_RATE));
     }
-    for (var i = 0; i < len; i++) {
+    for (var i = 0; i < stop; i++) {
       var t = i / SAMPLE_RATE;
       var e1 = Math.exp(-plan.warp(t) / RING_HEAD_TAU) * plan.release(t);
       var v = 0;
@@ -716,13 +984,14 @@
   // シンセ パッド:途切れない持続音。吸うで満ちて高い音へ、吐くで引いて低い音へ(高さは境目を中心に1.2秒で重ねて移す)。
   // 主の1本に、少しずらした弱い2本を重ねる(うなりは浅く)。倍音は1〜6倍で、上ほど弱い。
   // 周期の端で切れ目なくつながるよう、周波数は「1周期でちょうど整数回まわる」値に丸める。
-  function addPad(out) {
+  var PAD_VOICES = [[1, 0, 0], [0.3, 0.3, 1.3], [0.3, -0.2, 2.6]];            // [大きさ, ずらす Hz, 位相]
+  var PAD_HARMONICS = [[1, 1.0], [2, 0.55], [3, 0.30], [4, 0.18], [5, 0.10], [6, 0.06]]; // [倍音, 大きさ]
+  function addPad(out, hiHz, loHz) {
     var N = out.length, T = N / SAMPLE_RATE, XF = 1.2;
-    var voices = [[1, 0, 0], [0.3, 0.3, 1.3], [0.3, -0.2, 2.6]];
-    var harm = [[1, 1.0], [2, 0.55], [3, 0.30], [4, 0.18], [5, 0.10], [6, 0.06]];
+    var voices = PAD_VOICES, harm = PAD_HARMONICS;
     var q = function (hz) { return Math.round(hz * T) / T; };
     var osc = [[], []];
-    [INHALE_HZ, EXHALE_HZ].forEach(function (f0, k) {
+    [hiHz, loHz].forEach(function (f0, k) {
       voices.forEach(function (vo) {
         harm.forEach(function (h) {
           var fr = q(f0) * h[0] + q(vo[1]), w = 2 * Math.PI * fr / SAMPLE_RATE, ph = vo[2] * h[0];
@@ -752,33 +1021,54 @@
     }
   }
 
-  // 1周期分の音(16bit)。周期の終わりは、吐く音が消え終わってゼロ(一息があれば無音)なので、末尾から先頭へ切れ目なくつながる。
-  // タイマーありの最後の周期も、無音で終わるため、同じ1周期を使う。
-  function buildCycle(tone) {
-    var N = Math.round(CYCLE_SEC * SAMPLE_RATE);
-    var mix = new Float64Array(N);
-    var extraDb = 0; // 候補の音色の、聞こえの大きさの補正
-    if (tone === 'b') {
-      addStrikeB(mix, 0, TONE_B.inhaleHz, INHALE_TONE_SEC);
-      addStrikeB(mix, Math.round(INHALE_SEC * SAMPLE_RATE), TONE_B.exhaleHz, EXHALE_TONE_SEC);
-    } else if (tone === 'pad') {
-      addPad(mix);
-      extraDb = PAD_GAIN_DB;
-    } else if (tone === 'koto') {
-      addKoto(mix, 0, INHALE_HZ, INHALE_TONE_SEC);
-      addKoto(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_TONE_SEC);
-      extraDb = KOTO_GAIN_DB;
-    } else if (CANDIDATE_TONES[tone]) {
-      var c = CANDIDATE_TONES[tone];
-      addStruck(mix, 0, INHALE_HZ * c.octave, INHALE_TONE_SEC, c);
-      addStruck(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ * c.octave, EXHALE_TONE_SEC, c);
-      extraDb = c.gainDb;
-    } else {
-      addStrike(mix, 0, INHALE_HZ, INHALE_TONE_SEC);
-      addStrike(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_TONE_SEC);
+  // シンセ パッドを、間をあけて鳴らすときの1音:長さ dur 秒で、1回ゆっくりふくらんでしぼむ(両端はゼロ)
+  function addPadSwell(out, at, f, dur) {
+    var len = Math.round(dur * SAMPLE_RATE), osc = [];
+    PAD_VOICES.forEach(function (vo) {
+      PAD_HARMONICS.forEach(function (h) {
+        var w = 2 * Math.PI * (f * h[0] + vo[1]) / SAMPLE_RATE, ph = vo[2] * h[0];
+        osc.push({ a: vo[0] * h[1], c: Math.cos(ph), s: Math.sin(ph), dc: Math.cos(w), ds: Math.sin(w) });
+      });
+    });
+    for (var i = 0; i < len; i++) {
+      var sum = 0;
+      for (var m = 0; m < osc.length; m++) {
+        var o = osc[m];
+        sum += o.a * o.s;
+        var c2 = o.c * o.dc - o.s * o.ds;
+        o.s = o.s * o.dc + o.c * o.ds; o.c = c2;
+        if ((i & 4095) === 0) { var r = 1 / Math.sqrt(o.c * o.c + o.s * o.s); o.c *= r; o.s *= r; }
+      }
+      var env = Math.sin(Math.PI * i / len);
+      out[at + i] += env * env * sum;
     }
+  }
 
-    // いちばん大きい0.25秒の実効値(0.05秒ずつずらして探す)を TONE_LOUD_DB にそろえる
+  // 音色ごとの、高さを反映した吸う(高い)・吐く(低い)の音と、聞こえの大きさの補正
+  function toneSpec(tone) {
+    var hi = INHALE_HZ * PITCH_RATIO, lo = EXHALE_HZ * PITCH_RATIO, db = 0;
+    if (tone === 'b') { hi = TONE_B.inhaleHz * PITCH_RATIO; lo = TONE_B.exhaleHz * PITCH_RATIO; }
+    else if (tone === 'pad') db = PAD_GAIN_DB;
+    else if (tone === 'koto') db = KOTO_GAIN_DB;
+    else if (CANDIDATE_TONES[tone]) {
+      var c = CANDIDATE_TONES[tone];
+      hi = hi * c.octave; lo = lo * c.octave; db = c.gainDb;
+    }
+    return { hi: hi, lo: lo, extraDb: db };
+  }
+
+  // 1音を足す(plan を省くと、呼吸に合わせるときの響かせ方)
+  function addToneNote(out, at, tone, f, dur, plan) {
+    if (tone === 'b') addStrikeB(out, at, f, dur);
+    else if (tone === 'pad') addPadSwell(out, at, f, dur);
+    else if (tone === 'koto') addKoto(out, at, f, dur, plan);
+    else if (CANDIDATE_TONES[tone]) addStruck(out, at, f, dur, CANDIDATE_TONES[tone], plan);
+    else addStrike(out, at, f, dur, plan);
+  }
+
+  // いちばん大きい0.25秒の実効値(0.05秒ずつずらして探す)を TONE_LOUD_DB(+ 音色ごとの補正)にそろえ、16bit にする
+  function normalize(mix, extraDb) {
+    var N = mix.length;
     var win = Math.round(0.25 * SAMPLE_RATE), step = Math.round(0.05 * SAMPLE_RATE), loud = 0;
     for (var s0 = 0; s0 + win <= N; s0 += step) {
       var e = 0;
@@ -786,12 +1076,52 @@
       loud = Math.max(loud, Math.sqrt(e / win));
     }
     var gain = loud > 0 ? Math.pow(10, (TONE_LOUD_DB + extraDb) / 20) * 32767 / loud : 0;
-
-    var cycle = new Int16Array(N);
+    var out = new Int16Array(N);
     for (var n = 0; n < N; n++) {
-      cycle[n] = Math.max(-32768, Math.min(32767, Math.round(mix[n] * gain)));
+      out[n] = Math.max(-32768, Math.min(32767, Math.round(mix[n] * gain)));
     }
-    return cycle;
+    return out;
+  }
+
+  // 1周期分の音(16bit)。周期の終わりは、吐く音が消え終わってゼロ(一息があれば無音)なので、末尾から先頭へ切れ目なくつながる。
+  // タイマーありの最後の周期も、無音で終わるため、同じ1周期を使う。
+  function buildCycle(tone) {
+    var N = Math.round(CYCLE_SEC * SAMPLE_RATE);
+    var mix = new Float64Array(N);
+    var sp = toneSpec(tone);
+    if (tone === 'pad') {
+      addPad(mix, sp.hi, sp.lo);
+    } else {
+      addToneNote(mix, 0, tone, sp.hi, INHALE_TONE_SEC);
+      addToneNote(mix, Math.round(INHALE_SEC * SAMPLE_RATE), tone, sp.lo, EXHALE_TONE_SEC);
+    }
+    return normalize(mix, sp.extraDb);
+  }
+
+  // 間をあけて鳴らすときの、くり返しの単位(仕様書 13.3)。1音の長さは間隔と同じ。
+  // 「交互」は、低い音・高い音の2音を1つの単位にする(音量は2音まとめてそろえる)。
+  function buildIntervalUnit(tone) {
+    var dur = settings.interval, L = Math.round(dur * SAMPLE_RATE);
+    var which = settings.note === 'alt' ? ['lo', 'hi'] : [settings.note === 'high' ? 'hi' : 'lo'];
+    var mix = new Float64Array(L * which.length), sp = toneSpec(tone);
+    which.forEach(function (w, k) { addToneNote(mix, k * L, tone, sp[w], dur, naturalPlan(dur)); });
+    return { samples: normalize(mix, sp.extraDb), notes: which.length, noteLen: L };
+  }
+
+  // くり返しの単位。notes は単位の中の音(呼吸に合わせるときは1周期を1つと数える)
+  function buildUnit() {
+    if (settings.mode === 'interval') return buildIntervalUnit(currentTone());
+    var cycle = buildCycle(currentTone());
+    return { samples: cycle, notes: 1, noteLen: cycle.length };
+  }
+
+  // 単位を、音(周期)の数 count だけ並べる。「交互」で奇数なら、最後は低い音1つ
+  function buildSequence(unit, count) {
+    var segs = [], k;
+    if (unit.notes === 1) { for (k = 0; k < count; k++) segs.push(unit.samples); return segs; }
+    for (k = 0; k + 1 < count; k += 2) segs.push(unit.samples);
+    if (count % 2) segs.push(unit.samples.subarray(0, unit.noteLen));
+    return segs;
   }
 
   function writeAscii(view, pos, s) {
@@ -803,16 +1133,29 @@
   // 時間分の配列はスクリプトでは作らない)。音声としては時間分の長さがあるため、
   // 消灯中などでスクリプトが動かなくても、再生終了で止まる。
   var lastDuration = 0; // 最後に作った音声の長さ(秒)
-  function buildWav(seconds) {
+  // minutes:タイマー(分。0 = タイマーなしで、単位を1つだけ作り、くり返して鳴らす)
+  function buildWav(minutes) {
     if (failGenerateOnce) {
       failGenerateOnce = false;
       throw new Error('generation failure (test)');
     }
-    var cycle = buildCycle(currentTone());
-    // 時間にいちばん近い周期の数(ちょうど半分は切り上げ。1以上)
-    var count = Math.max(1, Math.round(seconds / CYCLE_SEC));
-    lastDuration = count * cycle.length / SAMPLE_RATE;
-    var dataBytes = count * cycle.length * 2;
+    var unit = buildUnit();
+    // 選んだ時間以上になる、いちばん少ない音(周期)の数。時間が来たら、その呼吸(音)の終わりまで続けて終える
+    var count = minutes === 0 ? unit.notes : Math.max(1, Math.ceil(minutes * 60 * SAMPLE_RATE / unit.noteLen));
+    var segs = buildSequence(unit, count);
+    var blob = makeWav(segs, minutes > 0 && settings.fadeOut);
+    lastDuration = blob.samples / SAMPLE_RATE;
+    return blob.blob;
+  }
+
+  // 音の並び(segs)を1本の WAV にする。同じ中身の区間は、同じ Blob を並べるだけにする。
+  // fade のときは、終わりの FADE_PART(長くても FADE_MAX_SEC 秒)で、だんだん小さくする(その区間だけ作り直す)。
+  function makeWav(segs, fade) {
+    var total = 0, i;
+    for (i = 0; i < segs.length; i++) total += segs[i].length;
+    var fadeLen = fade ? Math.min(Math.round(total * FADE_PART), FADE_MAX_SEC * SAMPLE_RATE) : 0;
+    var fadeStart = total - fadeLen, k = FADE_END_DB / 20 / Math.max(1, fadeLen);
+    var dataBytes = total * 2;
 
     var header = new ArrayBuffer(44);
     var view = new DataView(header);
@@ -830,20 +1173,33 @@
     writeAscii(view, 36, 'data');
     view.setUint32(40, dataBytes, true);
 
-    var cycleBlob = new Blob([cycle]);
-    var parts = [header];
-    for (var c = 0; c < count; c++) parts.push(cycleBlob);
-    return new Blob(parts, { type: 'audio/wav' });
+    var parts = [header], cache = [], pos = 0;
+    for (i = 0; i < segs.length; i++) {
+      var seg = segs[i];
+      if (pos + seg.length <= fadeStart) {
+        var hit = null;
+        for (var c = 0; c < cache.length; c++) if (cache[c].seg === seg) hit = cache[c].blob;
+        if (!hit) { hit = new Blob([seg]); cache.push({ seg: seg, blob: hit }); }
+        parts.push(hit);
+      } else {
+        var out = new Int16Array(seg.length), j = 0, step = Math.pow(10, k);
+        for (; j < seg.length && pos + j < fadeStart; j++) out[j] = seg[j];
+        var g = Math.pow(10, k * (pos + j - fadeStart));
+        for (; j < seg.length; j++) { out[j] = Math.round(seg[j] * g); g *= step; }
+        parts.push(out);
+      }
+      pos += seg.length;
+    }
+    return { blob: new Blob(parts, { type: 'audio/wav' }), samples: total };
   }
 
   // 用意済みの音声(タイマー設定ごとに1つ)
-  var prepared = null; // { timer: number, key: '音色/回数/倍率', url: string, duration: 秒 }
+  var prepared = null; // { timer: 分, key: 音に効く設定, url: string, duration: 秒 }
 
-  // 使う音色。候補は、テストモードのときだけ使う
+  // 使う音色(一覧にないときは、初期値)
   function currentTone() {
     var t = findTone(settings.tone);
-    if (!t || (t.candidate && !settings.test)) return DEFAULT_TONE;
-    return t.id;
+    return t ? t.id : DEFAULT_TONE;
   }
 
   function releasePrepared() {
@@ -854,12 +1210,11 @@
   }
 
   function prepareAudio(timer) {
-    var key = currentTone() + '/' + settings.pace.inhale + '/' + settings.pace.holdIn + '/' +
-      settings.pace.exhale + '/' + settings.pace.holdOut;
+    var key = JSON.stringify([currentTone(), settings.pace, settings.pitch, settings.mode, settings.interval,
+      settings.note, settings.fadeOut]);
     if (prepared && prepared.timer === timer && prepared.key === key) return;
     releasePrepared();
-    var seconds = timer === 0 ? CYCLE_SEC : timer * 60;
-    var blob = buildWav(seconds);
+    var blob = buildWav(timer);
     var url = URL.createObjectURL(blob);
     prepared = { timer: timer, key: key, url: url, duration: lastDuration };
     audio.loop = timer === 0;
@@ -898,7 +1253,11 @@
 
   // 開始前の画面に出す、今の選択(例:「ガムラン やわらか ・ 吸う 3.8 ・ 吐く 6.2秒 ・ 5分」)
   function summaryText() {
-    var parts = [findTone(currentTone()).name, paceLabel(), settings.timer === 0 ? 'タイマーなし' : settings.timer + '分'];
+    var parts = [findTone(currentTone()).name, modeLabel(false)];
+    var mc = matchedCombo();
+    if (mc) parts.unshift(mc.name);
+    if (settings.pitch !== 0) parts.push('高さ ' + (settings.pitch > 0 ? '+' : '−') + Math.abs(settings.pitch));
+    parts.push(timerLabel(settings.timer));
     if (settings.muted) parts.push('音 OFF');
     return parts.join(' ・ ');
   }
@@ -912,6 +1271,32 @@
     parts.push('吐く ' + sec1(p.exhale));
     if (p.holdOut > 0) parts.push('止める ' + sec1(p.holdOut));
     return parts.join(' ・ ') + '秒';
+  }
+
+  // 鳴らし方の表示。呼吸に合わせるときはペース、間をあけて鳴らすときは「20秒ごと」(withNote で、鳴らす音も)
+  function modeLabel(withNote) {
+    if (settings.mode !== 'interval') return withNote ? '呼吸に合わせる' : paceLabel();
+    var parts = [settings.interval + '秒ごと'];
+    if (withNote || settings.note !== 'low') parts.push(noteName(settings.note));
+    return parts.join(' ・ ');
+  }
+
+  function noteName(v) {
+    for (var i = 0; i < NOTE_CHOICES.length; i++) if (NOTE_CHOICES[i][0] === v) return NOTE_CHOICES[i][1];
+    return '';
+  }
+
+  // 終わりに向けて小さくする長さ(例:「1分15秒」)
+  function fadeSpanLabel(minutes) {
+    var sec = Math.round(Math.min(minutes * 60 * FADE_PART, FADE_MAX_SEC));
+    var m = Math.floor(sec / 60), s2 = sec % 60;
+    return (m ? m + '分' : '') + (s2 ? s2 + '秒' : '');
+  }
+
+  // 高さの表示(例:「0(おすすめ)」「+2(半音2つ上)」「−3(半音3つ下)」)
+  function pitchLabel(n) {
+    if (n === 0) return '0(おすすめ)';
+    return (n > 0 ? '+' + n : '−' + (-n)) + '(半音' + Math.abs(n) + 'つ' + (n > 0 ? '上' : '下') + ')';
   }
 
   function paceSecLabel() {
@@ -985,12 +1370,65 @@
     setPace(p);
   }
 
+  // ---- 試聴(仕様書 13.1) ----
+  // 今の設定で1回ぶん鳴らす。本番の再生とは別の audio 要素を使い、「音を出す」が OFF でも鳴らす。
+  var previewUrl = null;
+
+  function updatePreviewButton() {
+    var on = !!previewUrl;
+    btnPreview.textContent = on ? '■ 止める' : '▶ 試聴';
+    btnPreview.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+
+  function stopPreview() {
+    if (!previewUrl) return;
+    try { previewEl.pause(); } catch (e) {}
+    previewEl.removeAttribute('src');
+    try { previewEl.load(); } catch (e) {}
+    try { URL.revokeObjectURL(previewUrl); } catch (e) {}
+    previewUrl = null;
+    updatePreviewButton();
+  }
+
+  function startPreview() {
+    stopPreview();
+    var blob;
+    try { blob = makeWav(buildSequence(buildUnit(), 1), false).blob; } catch (e) { return; }
+    previewUrl = URL.createObjectURL(blob);
+    previewEl.src = previewUrl;
+    previewEl.muted = false;
+    updatePreviewButton();
+    var url = previewUrl, pr = previewEl.play();
+    if (pr && typeof pr.then === 'function') pr.then(null, function () { if (previewUrl === url) stopPreview(); });
+  }
+
+  btnPreview.addEventListener('click', function () {
+    if (previewUrl) stopPreview(); else startPreview();
+  });
+  previewEl.addEventListener('ended', stopPreview);
+
   // ---- 設定の画面 ----
+  // 項目は1つずつ開く(開くと、ほかは閉じる)
+  function setOpenSection(toggle) {
+    for (var i = 0; i < secToggles.length; i++) {
+      var t = secToggles[i], open = t === toggle;
+      t.setAttribute('aria-expanded', open ? 'true' : 'false');
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !open;
+    }
+  }
+
+  for (var si = 0; si < secToggles.length; si++) {
+    secToggles[si].addEventListener('click', function () {
+      setOpenSection(this.getAttribute('aria-expanded') === 'true' ? null : this);
+    });
+  }
+
+  function timerLabel(v) { return v === 0 ? 'タイマーなし' : v + '分'; }
+
   function renderToneChoices() {
     toneChoices.textContent = '';
     var selected = currentTone();
     TONES.forEach(function (t) {
-      if (t.candidate && !settings.test) return;
       var lab = document.createElement('label');
       lab.className = 'choice';
       var input = document.createElement('input');
@@ -1000,19 +1438,20 @@
       input.checked = t.id === selected;
       lab.appendChild(input);
       lab.appendChild(document.createTextNode(' ' + t.name));
-      if (t.candidate) {
-        var note = document.createElement('span');
-        note.className = 'choice-note';
-        note.textContent = '(候補)';
-        lab.appendChild(note);
-      }
       toneChoices.appendChild(lab);
     });
   }
 
   function updateSettingsForm() {
     if (settingsEl.hidden) return;
-    selTimer.value = String(settings.timer);
+    var tm = settings.timer > 0 ? settings.timer : lastTimerMinutes;
+    chkNoTimer.checked = settings.timer === 0;
+    rngTimer.value = String(tm);
+    rngTimer.disabled = settings.timer === 0;
+    document.getElementById('timerValue').textContent = tm + '分';
+    rngTimer.setAttribute('aria-valuetext', tm + '分');
+    btnTimerDown.disabled = settings.timer === 0 || tm <= TIMER_MIN;
+    btnTimerUp.disabled = settings.timer === 0 || tm >= TIMER_MAX;
     chkSound.checked = !settings.muted;
     PACE_ITEMS.forEach(function (it) {
       var pi = paceInputs[it.key], v = settings.pace[it.key];
@@ -1025,6 +1464,38 @@
     paceSec.textContent = paceSecLabel();
     paceRecNote.textContent = recNoteLabel();
     btnPaceReset.disabled = isRecommendedPace();
+    document.getElementById('valTone').textContent = findTone(currentTone()).name;
+    document.getElementById('valPace').textContent = paceLabel();
+    var pl = pitchLabel(settings.pitch);
+    document.getElementById('valPitch').textContent = pl;
+    document.getElementById('pitchValue').textContent = pl;
+    rngPitch.value = String(settings.pitch);
+    rngPitch.setAttribute('aria-valuetext', pl);
+    btnPitchDown.disabled = settings.pitch <= PITCH_MIN;
+    btnPitchUp.disabled = settings.pitch >= PITCH_MAX;
+    btnPitchReset.disabled = settings.pitch === 0;
+    document.getElementById('valTimer').textContent = timerLabel(settings.timer) +
+      (settings.fadeOut && settings.timer > 0 ? ' ・ 終わりに向けて小さく' : '');
+    chkFade.checked = settings.fadeOut;
+    chkFade.disabled = settings.timer === 0;
+    document.getElementById('fadeNote').textContent = settings.timer === 0
+      ? 'タイマーありのときだけ使えます'
+      : '最後の' + fadeSpanLabel(settings.timer) + 'ほどで、だんだん小さくして終えます';
+    renderCombos();
+    var interval = settings.mode === 'interval';
+    document.getElementById('valMode').textContent = modeLabel(true);
+    document.getElementById('secPace').hidden = interval;
+    intervalBlock.hidden = !interval;
+    var mr = settingsEl.querySelectorAll('input[name="mode"]');
+    for (var mi = 0; mi < mr.length; mi++) mr[mi].checked = mr[mi].value === settings.mode;
+    rngInterval.value = String(settings.interval);
+    document.getElementById('intervalValue').textContent = settings.interval + '秒';
+    rngInterval.setAttribute('aria-valuetext', settings.interval + '秒');
+    btnIntervalDown.disabled = settings.interval <= INTERVAL_MIN;
+    btnIntervalUp.disabled = settings.interval >= INTERVAL_MAX;
+    var nr = noteChoices.querySelectorAll('input');
+    for (var ni = 0; ni < nr.length; ni++) nr[ni].checked = nr[ni].value === settings.note;
+    document.getElementById('valSound').textContent = settings.muted ? '出さない' : '出す';
     var selected = currentTone();
     var radios = toneChoices.querySelectorAll('input[name="tone"]');
     for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === selected;
@@ -1042,6 +1513,7 @@
   function openSettings() {
     if (state !== 'stopped' && state !== 'error') return;
     renderToneChoices();
+    setOpenSection(null);
     settingsEl.hidden = false;
     setBehindInert(true);
     updateSettingsForm();
@@ -1050,6 +1522,7 @@
 
   function closeSettings(returnFocus) {
     if (settingsEl.hidden) return;
+    stopPreview();
     settingsEl.hidden = true;
     setBehindInert(false);
     if (returnFocus !== false) {
@@ -1082,7 +1555,13 @@
     var remain = '';
     var ct = 0;
 
-    if (state === 'playing' || state === 'paused') {
+    var dim = false;
+    if ((state === 'playing' || state === 'paused') && settings.mode === 'interval') {
+      // 間をあけて鳴らすときは、円を動かさず、小さく暗めにする。文字(読み上げ)も出さない
+      ct = audio.currentTime || 0;
+      dim = true;
+      if (prepared && prepared.timer > 0) remain = '残り ' + formatRemaining(Math.max(0, Math.ceil(prepared.duration - ct - 1e-6)));
+    } else if (state === 'playing' || state === 'paused') {
       ct = audio.currentTime || 0;
       var phase = ct % CYCLE_SEC;
       // 円:吸うで広がり、吸ったあと止める間は最大のまま、吐く(と一息)で縮む(breathLevel)
@@ -1092,7 +1571,7 @@
       else if (phase < INHALE_SEC) text = '';
       else text = phase < INHALE_SEC + EXHALE_SEC ? '吐く' : '';
       if (state === 'paused') text = '';
-      if (settings.timer > 0 && prepared && prepared.timer > 0) {
+      if (prepared && prepared.timer > 0) {
         var left = Math.max(0, Math.ceil(prepared.duration - ct - 1e-6));
         remain = '残り ' + formatRemaining(left);
       }
@@ -1101,6 +1580,8 @@
     }
 
     circle.style.transform = 'scale(' + scale.toFixed(4) + ')';
+    var op = dim ? String(DIM_OPACITY) : '';
+    if (circle.style.opacity !== op) circle.style.opacity = op;
     if (label.textContent !== text) label.textContent = text;
     // 「吸う」「吐く」は、?label=1 のときだけ画面に出す(それ以外は読み上げ用にだけ残す)。「準備中」は画面に出さない
     var hideLabel = text === '準備中' || (!SHOW_LABEL && (text === '吸う' || text === '吐く'));
@@ -1184,13 +1665,15 @@
   toneChoices.addEventListener('change', function (e) {
     var t = e.target && findTone(e.target.value);
     if (!t || (state !== 'stopped' && state !== 'error')) { updateSettingsForm(); return; }
-    if (t.candidate && !settings.test) { updateSettingsForm(); return; }
+    stopPreview();
     settings.tone = t.id;
     saveSettings();
+    updateSettingsForm();
   });
 
   function setPace(pace) {
     if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
+    stopPreview();
     settings.pace = pace;
     applyPace(pace);
     updateMediaMetadata();
@@ -1198,29 +1681,194 @@
     updateSettingsForm();
   }
 
+  // 鳴らし方・間隔・鳴らす音・終わりに向けて小さくする(どれも停止中だけ)
+  function changeSetting(apply) {
+    if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
+    stopPreview();
+    apply();
+    updateMediaMetadata();
+    saveSettings();
+    updateSettingsForm();
+  }
+
+  settingsEl.querySelectorAll('input[name="mode"]').forEach(function (el) {
+    el.addEventListener('change', function () { changeSetting(function () { settings.mode = el.value === 'interval' ? 'interval' : 'breath'; }); });
+  });
+  NOTE_CHOICES.forEach(function (nc) {
+    var lab = document.createElement('label');
+    lab.className = 'choice';
+    var input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'note';
+    input.value = nc[0];
+    lab.appendChild(input);
+    lab.appendChild(document.createTextNode(' ' + nc[1]));
+    noteChoices.appendChild(lab);
+    input.addEventListener('change', function () { changeSetting(function () { settings.note = nc[0]; }); });
+  });
+  function setInterval2(v) {
+    if (!isFinite(v)) { updateSettingsForm(); return; }
+    changeSetting(function () { settings.interval = Math.min(INTERVAL_MAX, Math.max(INTERVAL_MIN, Math.round(v))); });
+  }
+  rngInterval.addEventListener('input', function () { setInterval2(parseFloat(rngInterval.value)); });
+  btnIntervalDown.addEventListener('click', function () { setInterval2(settings.interval - 1); });
+  btnIntervalUp.addEventListener('click', function () { setInterval2(settings.interval + 1); });
+  chkFade.addEventListener('change', function () { changeSetting(function () { settings.fadeOut = chkFade.checked; }); });
+
+  // 組み合わせの一覧:[名前(押すと、その設定になる)] [上書き] [名前] [削除]
+  function renderCombos() {
+    var mc = matchedCombo(), n = settings.combos.length;
+    document.getElementById('valCombo').textContent = mc ? mc.name : (n ? n + 'つ' : 'まだありません');
+    var focusKey = null, ae = document.activeElement;
+    if (ae && ae.parentNode && ae.parentNode.className === 'combo-row') focusKey = ae.getAttribute('data-k') + '/' + ae.parentNode.getAttribute('data-i');
+    comboList.textContent = '';
+    settings.combos.forEach(function (c, i) {
+      var row = document.createElement('div');
+      row.className = 'combo-row';
+      row.setAttribute('data-i', String(i));
+      var bApply = document.createElement('button');
+      bApply.type = 'button';
+      bApply.className = 'combo-apply';
+      bApply.setAttribute('data-k', 'apply');
+      bApply.textContent = (c === mc ? '✓ ' : '') + c.name;
+      bApply.setAttribute('aria-label', c.name + 'にする');
+      if (c === mc) bApply.setAttribute('aria-current', 'true');
+      row.appendChild(bApply);
+      [['save', '上書き'], ['rename', '名前'], ['delete', '削除']].forEach(function (op) {
+        var bt = document.createElement('button');
+        bt.type = 'button';
+        bt.className = 'combo-op';
+        bt.setAttribute('data-k', op[0]);
+        bt.textContent = op[1];
+        bt.setAttribute('aria-label', c.name + 'を' + (op[0] === 'save' ? '今の設定で上書き' : op[0] === 'rename' ? '名前を変える' : '削除'));
+        row.appendChild(bt);
+      });
+      comboList.appendChild(row);
+    });
+    btnComboSave.disabled = n >= COMBO_MAX;
+    document.getElementById('comboNote').textContent = n >= COMBO_MAX
+      ? COMBO_MAX + 'つまで保存できます。上書きか削除をしてください'
+      : '音色、鳴らし方、ペース、高さ、タイマーをまとめて保存します(' + COMBO_MAX + 'つまで)';
+    if (focusKey) {
+      var parts = focusKey.split('/');
+      var el = comboList.querySelector('.combo-row[data-i="' + parts[1] + '"] [data-k="' + parts[0] + '"]');
+      try { (el || btnComboSave).focus(); } catch (e) {}
+    }
+  }
+
+  function nextComboName() {
+    for (var k = 1; ; k++) {
+      var nm = '組み合わせ' + k, used = false;
+      settings.combos.forEach(function (c) { if (c.name === nm) used = true; });
+      if (!used) return nm;
+    }
+  }
+
+  function askName(initial) {
+    var v;
+    try { v = window.prompt('組み合わせの名前(' + COMBO_NAME_MAX + '文字まで)', initial); } catch (e) { v = initial; }
+    if (v === null || v === undefined) return null;
+    return cleanName(v) || initial;
+  }
+
+  function askYes(text) {
+    try { return window.confirm(text); } catch (e) { return true; }
+  }
+
+  function applyCombo(c) {
+    changeSetting(function () {
+      settings.tone = c.tone;
+      settings.pace = copyPace(c.pace);
+      applyPace(settings.pace);
+      settings.pitch = c.pitch;
+      applyPitch(c.pitch);
+      settings.mode = c.mode;
+      settings.interval = c.interval;
+      settings.note = c.note;
+      settings.fadeOut = c.fadeOut;
+      settings.timer = c.timer;
+      if (c.timer > 0) lastTimerMinutes = c.timer;
+    });
+  }
+
+  btnComboSave.addEventListener('click', function () {
+    if (state !== 'stopped' && state !== 'error') return;
+    if (settings.combos.length >= COMBO_MAX) return;
+    var name = askName(nextComboName());
+    if (name === null) return;
+    settings.combos.push(comboFromSettings(name));
+    saveSettings();
+    updateControls();
+  });
+
+  comboList.addEventListener('click', function (e) {
+    var bt = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!bt || (state !== 'stopped' && state !== 'error')) return;
+    var i = parseInt(bt.parentNode.getAttribute('data-i'), 10), c = settings.combos[i];
+    if (!c) return;
+    var k = bt.getAttribute('data-k');
+    if (k === 'apply') { applyCombo(c); updateControls(); return; }
+    if (k === 'save') {
+      if (!askYes('「' + c.name + '」を、今の設定で上書きしますか?')) return;
+      settings.combos[i] = comboFromSettings(c.name);
+    } else if (k === 'rename') {
+      var name = askName(c.name);
+      if (name === null) return;
+      c.name = name;
+    } else if (k === 'delete') {
+      if (!askYes('「' + c.name + '」を削除しますか?')) return;
+      settings.combos.splice(i, 1);
+      try { btnComboSave.focus(); } catch (e2) {}
+    }
+    saveSettings();
+    updateControls();
+  });
+
+  function setPitch(n) {
+    if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
+    if (!isFinite(n)) { updateSettingsForm(); return; }
+    n = Math.min(PITCH_MAX, Math.max(PITCH_MIN, Math.round(n)));
+    if (n !== settings.pitch) stopPreview();
+    settings.pitch = n;
+    applyPitch(n);
+    saveSettings();
+    updateControls();
+  }
+
+  rngPitch.addEventListener('input', function () { setPitch(parseFloat(rngPitch.value)); });
+  btnPitchDown.addEventListener('click', function () { setPitch(settings.pitch - 1); });
+  btnPitchUp.addEventListener('click', function () { setPitch(settings.pitch + 1); });
+  btnPitchReset.addEventListener('click', function () {
+    setPitch(0);
+    try { document.querySelector('#secPitch .sec-toggle').focus(); } catch (e) {}
+  });
+
   btnPaceReset.addEventListener('click', function () {
     setPace(copyPace(RECOMMENDED_PACE));
-    // 押したボタンが押せなくなるため、読み上げの位置を「吸う」のスライダーに移す
-    try { paceInputs.inhale.range.focus(); } catch (e) {}
+    // 押したボタンが押せなくなるため、読み上げの位置を「ペース」の見出しに移す
+    try { document.querySelector('#secPace .sec-toggle').focus(); } catch (e) {}
   });
 
   chkSound.addEventListener('change', function () {
     if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
+    stopPreview();
     settings.muted = !chkSound.checked;
     audio.muted = settings.muted;
     saveSettings();
+    updateSettingsForm();
   });
 
-  selTimer.addEventListener('change', function () {
-    if (state !== 'stopped' && state !== 'error') {
-      selTimer.value = String(settings.timer);
-      return;
-    }
-    var v = parseInt(selTimer.value, 10);
-    if (TIMER_CHOICES.indexOf(v) === -1) v = 5;
-    settings.timer = v;
-    saveSettings();
-  });
+  function setTimer(v) {
+    if (!isFinite(v)) { updateSettingsForm(); return; }
+    changeSetting(function () {
+      settings.timer = v === 0 ? 0 : Math.min(TIMER_MAX, Math.max(TIMER_MIN, Math.round(v)));
+      if (settings.timer > 0) lastTimerMinutes = settings.timer;
+    });
+  }
+  chkNoTimer.addEventListener('change', function () { setTimer(chkNoTimer.checked ? 0 : lastTimerMinutes); });
+  rngTimer.addEventListener('input', function () { setTimer(parseFloat(rngTimer.value)); });
+  btnTimerDown.addEventListener('click', function () { setTimer(Math.max(TIMER_MIN, settings.timer - 1)); });
+  btnTimerUp.addEventListener('click', function () { setTimer(settings.timer + 1); });
 
   btnMute.addEventListener('click', function () {
     settings.muted = !settings.muted;
@@ -1284,7 +1932,7 @@
       if (typeof window.MediaMetadata === 'function') {
         ms.metadata = new window.MediaMetadata({
           title: 'Iki',
-          artist: paceLabel()
+          artist: modeLabel(false)
         });
       }
     } catch (e) {}
@@ -1317,12 +1965,8 @@
   // ---- 初期化 ----
   loadSettings();
   applyPace(settings.pace);
+  applyPitch(settings.pitch);
   buildPaceRows();
-  // ?test=1 / ?test=0 で開いたときは、テストモードを切り替えて保存する
-  if (testParam === '1' || testParam === '0') {
-    settings.test = testParam === '1';
-    saveSettings();
-  }
   audio.muted = settings.muted;
   setupMediaSession();
   setState('stopped');
