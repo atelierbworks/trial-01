@@ -315,6 +315,23 @@
             <div id="paceRecNote" class="pace-sec"></div>
           </div>
         </div>
+        <div class="sec" id="secPitch">
+          <div class="sec-head">
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyPitch"><span class="sec-name">高さ</span><span class="sec-value" id="valPitch"></span></button>
+            <button id="btnPitchReset" class="sec-reset" type="button" aria-label="高さをおすすめに戻す">おすすめに戻す</button>
+          </div>
+          <div class="sec-body" id="bodyPitch" hidden>
+            <div class="pace-row">
+              <div class="pace-head"><label for="rngPitch">高さ</label><span class="pace-value" id="pitchValue"></span></div>
+              <div class="pace-ctrl">
+                <button id="btnPitchDown" type="button" aria-label="高さを半音下げる">−</button>
+                <input type="range" id="rngPitch" min="-5" max="7" step="1">
+                <button id="btnPitchUp" type="button" aria-label="高さを半音上げる">+</button>
+              </div>
+            </div>
+            <div class="pace-sec">吸う・吐くの2つの音を、差を保ったまま上げ下げします</div>
+          </div>
+        </div>
         <div class="sec" id="secTimer">
           <div class="sec-head">
             <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyTimer"><span class="sec-name">タイマー</span><span class="sec-value" id="valTimer"></span></button>
@@ -447,6 +464,13 @@
   ];
   var DEFAULT_TONE = 'a';
 
+  // ---- 音の高さ(仕様書 13.2) ----
+  // 吸う・吐くの2つの音を、差を保ったまま半音きざみで上げ下げする。すべての音色の周波数に 2^(高さ/12) を掛ける。
+  var PITCH_MIN = -5;              // 吐く音 約110Hz(低すぎると、スマホのスピーカーで聞こえにくい)
+  var PITCH_MAX = 7;               // 吐く音 約220Hz(以前の試聴で、高すぎると細く感じた)
+  var PITCH_RATIO = 1;             // 今の高さの倍率(applyPitch で決める)
+  function applyPitch(n) { PITCH_RATIO = Math.pow(2, n / 12); }
+
   // 1周期は、サンプルの数で整数になる長さに丸める(丸めの差は、吐く音で受ける)
   function applyPace(pace) {
     var samples = Math.round((pace.inhale + pace.holdIn + pace.exhale + pace.holdOut) * SAMPLE_RATE);
@@ -463,7 +487,7 @@
 
   var TIMER_CHOICES = [0, 1, 3, 5, 10, 15, 20, 30]; // 分。0 = タイマーなし
   var STORAGE_KEY = 'breathing-guide:v1';
-  var STORAGE_VERSION = 2;          // 保存の形の版。版がなければ第1版の保存として読む(仕様書 5)
+  var STORAGE_VERSION = 3;          // 保存の形の版。版がなければ第1版の保存として読む(仕様書 5)
 
   // ---- 円の動き(仕様書 2. 画面) ----
   var SCALE_MIN = 0.45;            // 円の大きさ(最小・最大の拡大率)
@@ -525,11 +549,19 @@
   var paceSec = document.getElementById('paceSec');
   var btnPaceReset = document.getElementById('btnPaceReset');
   var previewEl = document.getElementById('preview');
+  var rngPitch = document.getElementById('rngPitch');
+  var btnPitchDown = document.getElementById('btnPitchDown');
+  var btnPitchUp = document.getElementById('btnPitchUp');
+  var btnPitchReset = document.getElementById('btnPitchReset');
   var btnPreview = document.getElementById('btnPreview');
   var secToggles = settingsEl.querySelectorAll('.sec-toggle');
 
   // ---- 設定(localStorage、失敗時はメモリ) ----
-  var settings = { muted: false, timer: 5, test: false, tone: DEFAULT_TONE, pace: copyPace(RECOMMENDED_PACE) };
+  var settings = { muted: false, timer: 5, test: false, tone: DEFAULT_TONE, pace: copyPace(RECOMMENDED_PACE), pitch: 0 };
+
+  function validPitch(v) {
+    return typeof v === 'number' && Math.round(v) === v && v >= PITCH_MIN && v <= PITCH_MAX;
+  }
 
   function copyPace(p) {
     return { inhale: p.inhale, holdIn: p.holdIn, exhale: p.exhale, holdOut: p.holdOut };
@@ -561,7 +593,7 @@
       if (obj && findTone(obj.tone)) {
         // 第1版の保存(版なし)では、ふつうのときは保存された音色にかかわらず音色 A が鳴っていた。
         // 更新で音が急に変わらないよう、ふつうのときは初期値にする。
-        if (obj.version === STORAGE_VERSION || settings.test) settings.tone = obj.tone;
+        if (obj.version >= 2 || settings.test) settings.tone = obj.tone;
       }
       // ペース(第1版の保存にはない。範囲の外なら、その項目だけおすすめ)
       var pace = copyPace(RECOMMENDED_PACE);
@@ -576,6 +608,8 @@
       }
       // おすすめとほぼ同じなら、おすすめそのものにそろえる(保存のときの丸めの差をなくす)
       settings.pace = isRecommendedPace(pace) ? copyPace(RECOMMENDED_PACE) : pace;
+      // 版3で加えた項目(版2までの保存にはない。おかしな値なら初期値)
+      if (obj && validPitch(obj.pitch)) settings.pitch = obj.pitch;
     } catch (e) {
       // 読めなければ初期値のまま続ける
     }
@@ -595,7 +629,8 @@
           holdIn: Math.round(settings.pace.holdIn * 10000) / 10000,
           exhale: Math.round(settings.pace.exhale * 10000) / 10000,
           holdOut: Math.round(settings.pace.holdOut * 10000) / 10000
-        }
+        },
+        pitch: settings.pitch
       }));
     } catch (e) {
       // 保存できなくても、メモリ上の値で動作を続ける
@@ -788,13 +823,13 @@
   // シンセ パッド:途切れない持続音。吸うで満ちて高い音へ、吐くで引いて低い音へ(高さは境目を中心に1.2秒で重ねて移す)。
   // 主の1本に、少しずらした弱い2本を重ねる(うなりは浅く)。倍音は1〜6倍で、上ほど弱い。
   // 周期の端で切れ目なくつながるよう、周波数は「1周期でちょうど整数回まわる」値に丸める。
-  function addPad(out) {
+  function addPad(out, hiHz, loHz) {
     var N = out.length, T = N / SAMPLE_RATE, XF = 1.2;
     var voices = [[1, 0, 0], [0.3, 0.3, 1.3], [0.3, -0.2, 2.6]];
     var harm = [[1, 1.0], [2, 0.55], [3, 0.30], [4, 0.18], [5, 0.10], [6, 0.06]];
     var q = function (hz) { return Math.round(hz * T) / T; };
     var osc = [[], []];
-    [INHALE_HZ, EXHALE_HZ].forEach(function (f0, k) {
+    [hiHz, loHz].forEach(function (f0, k) {
       voices.forEach(function (vo) {
         harm.forEach(function (h) {
           var fr = q(f0) * h[0] + q(vo[1]), w = 2 * Math.PI * fr / SAMPLE_RATE, ph = vo[2] * h[0];
@@ -830,24 +865,25 @@
     var N = Math.round(CYCLE_SEC * SAMPLE_RATE);
     var mix = new Float64Array(N);
     var extraDb = 0; // 候補の音色の、聞こえの大きさの補正
+    var hi = INHALE_HZ * PITCH_RATIO, lo = EXHALE_HZ * PITCH_RATIO; // 高さを反映した、吸う・吐くの音
     if (tone === 'b') {
-      addStrikeB(mix, 0, TONE_B.inhaleHz, INHALE_TONE_SEC);
-      addStrikeB(mix, Math.round(INHALE_SEC * SAMPLE_RATE), TONE_B.exhaleHz, EXHALE_TONE_SEC);
+      addStrikeB(mix, 0, TONE_B.inhaleHz * PITCH_RATIO, INHALE_TONE_SEC);
+      addStrikeB(mix, Math.round(INHALE_SEC * SAMPLE_RATE), TONE_B.exhaleHz * PITCH_RATIO, EXHALE_TONE_SEC);
     } else if (tone === 'pad') {
-      addPad(mix);
+      addPad(mix, hi, lo);
       extraDb = PAD_GAIN_DB;
     } else if (tone === 'koto') {
-      addKoto(mix, 0, INHALE_HZ, INHALE_TONE_SEC);
-      addKoto(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_TONE_SEC);
+      addKoto(mix, 0, hi, INHALE_TONE_SEC);
+      addKoto(mix, Math.round(INHALE_SEC * SAMPLE_RATE), lo, EXHALE_TONE_SEC);
       extraDb = KOTO_GAIN_DB;
     } else if (CANDIDATE_TONES[tone]) {
       var c = CANDIDATE_TONES[tone];
-      addStruck(mix, 0, INHALE_HZ * c.octave, INHALE_TONE_SEC, c);
-      addStruck(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ * c.octave, EXHALE_TONE_SEC, c);
+      addStruck(mix, 0, hi * c.octave, INHALE_TONE_SEC, c);
+      addStruck(mix, Math.round(INHALE_SEC * SAMPLE_RATE), lo * c.octave, EXHALE_TONE_SEC, c);
       extraDb = c.gainDb;
     } else {
-      addStrike(mix, 0, INHALE_HZ, INHALE_TONE_SEC);
-      addStrike(mix, Math.round(INHALE_SEC * SAMPLE_RATE), EXHALE_HZ, EXHALE_TONE_SEC);
+      addStrike(mix, 0, hi, INHALE_TONE_SEC);
+      addStrike(mix, Math.round(INHALE_SEC * SAMPLE_RATE), lo, EXHALE_TONE_SEC);
     }
 
     // いちばん大きい0.25秒の実効値(0.05秒ずつずらして探す)を TONE_LOUD_DB にそろえる
@@ -932,7 +968,7 @@
 
   function prepareAudio(timer) {
     var key = currentTone() + '/' + settings.pace.inhale + '/' + settings.pace.holdIn + '/' +
-      settings.pace.exhale + '/' + settings.pace.holdOut;
+      settings.pace.exhale + '/' + settings.pace.holdOut + '/' + settings.pitch;
     if (prepared && prepared.timer === timer && prepared.key === key) return;
     releasePrepared();
     var seconds = timer === 0 ? CYCLE_SEC : timer * 60;
@@ -975,7 +1011,9 @@
 
   // 開始前の画面に出す、今の選択(例:「ガムラン やわらか ・ 吸う 3.8 ・ 吐く 6.2秒 ・ 5分」)
   function summaryText() {
-    var parts = [findTone(currentTone()).name, paceLabel(), settings.timer === 0 ? 'タイマーなし' : settings.timer + '分'];
+    var parts = [findTone(currentTone()).name, paceLabel()];
+    if (settings.pitch !== 0) parts.push('高さ ' + (settings.pitch > 0 ? '+' : '−') + Math.abs(settings.pitch));
+    parts.push(timerLabel(settings.timer));
     if (settings.muted) parts.push('音 OFF');
     return parts.join(' ・ ');
   }
@@ -989,6 +1027,12 @@
     parts.push('吐く ' + sec1(p.exhale));
     if (p.holdOut > 0) parts.push('止める ' + sec1(p.holdOut));
     return parts.join(' ・ ') + '秒';
+  }
+
+  // 高さの表示(例:「0(おすすめ)」「+2(半音2つ上)」「−3(半音3つ下)」)
+  function pitchLabel(n) {
+    if (n === 0) return '0(おすすめ)';
+    return (n > 0 ? '+' + n : '−' + (-n)) + '(半音' + Math.abs(n) + 'つ' + (n > 0 ? '上' : '下') + ')';
   }
 
   function paceSecLabel() {
@@ -1168,6 +1212,14 @@
     btnPaceReset.disabled = isRecommendedPace();
     document.getElementById('valTone').textContent = findTone(currentTone()).name;
     document.getElementById('valPace').textContent = paceLabel();
+    var pl = pitchLabel(settings.pitch);
+    document.getElementById('valPitch').textContent = pl;
+    document.getElementById('pitchValue').textContent = pl;
+    rngPitch.value = String(settings.pitch);
+    rngPitch.setAttribute('aria-valuetext', pl);
+    btnPitchDown.disabled = settings.pitch <= PITCH_MIN;
+    btnPitchUp.disabled = settings.pitch >= PITCH_MAX;
+    btnPitchReset.disabled = settings.pitch === 0;
     document.getElementById('valTimer').textContent = timerLabel(settings.timer);
     document.getElementById('valSound').textContent = settings.muted ? '出さない' : '出す';
     var selected = currentTone();
@@ -1348,6 +1400,25 @@
     updateSettingsForm();
   }
 
+  function setPitch(n) {
+    if (state !== 'stopped' && state !== 'error') { updateSettingsForm(); return; }
+    if (!isFinite(n)) { updateSettingsForm(); return; }
+    n = Math.min(PITCH_MAX, Math.max(PITCH_MIN, Math.round(n)));
+    if (n !== settings.pitch) stopPreview();
+    settings.pitch = n;
+    applyPitch(n);
+    saveSettings();
+    updateControls();
+  }
+
+  rngPitch.addEventListener('input', function () { setPitch(parseFloat(rngPitch.value)); });
+  btnPitchDown.addEventListener('click', function () { setPitch(settings.pitch - 1); });
+  btnPitchUp.addEventListener('click', function () { setPitch(settings.pitch + 1); });
+  btnPitchReset.addEventListener('click', function () {
+    setPitch(0);
+    try { document.querySelector('#secPitch .sec-toggle').focus(); } catch (e) {}
+  });
+
   btnPaceReset.addEventListener('click', function () {
     setPace(copyPace(RECOMMENDED_PACE));
     // 押したボタンが押せなくなるため、読み上げの位置を「ペース」の見出しに移す
@@ -1471,6 +1542,7 @@
   // ---- 初期化 ----
   loadSettings();
   applyPace(settings.pace);
+  applyPitch(settings.pitch);
   buildPaceRows();
   buildTimerOptions();
   // ?test=1 / ?test=0 で開いたときは、テストモードを切り替えて保存する
