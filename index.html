@@ -307,7 +307,7 @@
   // 低めのガムラン調。バチで、金属の鍵盤を1回たたく音。
   //   吸うの頭:レ のスレンドロ「1つ飛ばし」上(約194Hz)を鳴らし、余韻を自然に減衰させて、吸う音の長さで消える
   //   吐くの頭:レ(147Hz)を鳴らし、同じように、吐く音の長さで消える → 一息(無音)
-  // 吸う音と吐く音は鳴る長さが違うが、最後の RELEASE_SEC 秒は、同じ大きさ・同じ曲線で消える。
+  // 響かせ方は、鳴る長さに合わせて自動で決める(下の「響かせ方」)。鳴り始めの響きは、長さによらず同じ。
   // 揺らぎ(ガムランの「うなり」)は2種類。
   //   基音:ごく弱く、ゆっくり。強いとスマホで「ハウリング」に、なくすと「鐘」に聞こえる
   //   金属らしい成分:強めに、やや速く(1秒に3.5〜4回)。「シャーン」というきらめき。
@@ -321,22 +321,31 @@
   //   揺らぎは、その成分を「揺らぎの速さ」だけずらしたもう1本を重ねて作る(0 = 揺らさない)。
   //   2倍:スマホのスピーカーで基音が出なくても、高さがわかる手がかり(強いとピアノのように聞こえる)
   //   2.76倍・5.4倍:金属らしい、ずれた成分
-  // 時定数は、鳴る長さに合わせて一律に縮める(基音が、消え始めで RELEASE_DB に届く速さ)。
+  // 時定数は、鳴り始めの響き(RING_HEAD_TAU)に合わせて、一律に縮める。
   var BAR_MODES = [
     [1,    1.00, 3.0, 0.15, 1.2],
     [2,    0.15, 1.5, 0,    0],
     [2.76, 0.35, 1.0, 0.8,  3.5],
     [5.4,  0.12, 0.4, 0.8,  4]
   ];
-  // 終わりの消え方(吸う・吐くで同じ)。RELEASE_SEC は、いちばん短い音(吸う 約3.82秒)より短くする。
-  var RELEASE_SEC = 1.5;           // 消え始めから鳴り終わりまでの長さ
-  var RELEASE_DB = -19;            // 消え始めの基音の大きさ(たたいた直後比)
-  var RELEASE_TAU = 1.16;          // 消え始めからの減り方(時定数、秒)
+  // 響かせ方(仕様書 4「響かせ方」)。1音を、鳴り始め・中ほど・終わりの3つに分ける。
+  //   鳴り始め(RING_HEAD_SEC):長さによらず同じ減り方。楽器の性格を保つ
+  //   中ほど:短い音では、自然に減るまま。長い音では、減り方をゆるめ、消え始めで RING_FLOOR_DB より小さくしない
+  //   終わり:消え方の長さを、鳴る長さの RING_RELEASE_RATIO 倍(RING_RELEASE_MIN〜MAX 秒)にする
+  // 以前は、減り方全体を長さに合わせて伸び縮みさせ、最後の1.5秒を吸う・吐くでそろえていた。
+  // 短い音で鳴り始めから急に減り、秒数で音の性格が変わったため、改めた(試聴で X の作りを選んだ)。
+  var RING_HEAD_SEC = 1.0;         // 鳴り始めの、長さによらない部分
+  var RING_HEAD_TAU = 1.6;         // 鳴り始めの基音の減り方(時定数、秒)
+  var RING_FLOOR_DB = -20;         // 中ほどで、基音をこれより小さくしない(たたいた直後比)
+  var RING_RELEASE_RATIO = 0.3;    // 終わりの消え方の長さ(鳴る長さに対する割合)
+  var RING_RELEASE_MIN = 1.0;      // 終わりの消え方の長さの下限・上限(秒)。下限は、いちばん短い音(2秒)より短くする
+  var RING_RELEASE_MAX = 2.5;
+  var RING_RELEASE_SHAPE = 2.2;    // 終わりの消え方の速さ(消え方の長さ ÷ この値 が時定数)
   var MALLET_SEC = 0.015;          // たたいた瞬間の立ち上がり。速い(0.006秒)と緊張感、遅い(0.03秒以上)と木琴のように聞こえる
   var THOCK_LEVEL = 0.05;          // バチが当たる「こつ」(帯域を絞った、ごく短いノイズ)の大きさ。強いと緊張感が出る
   var THOCK_SEC = 0.02;            // 「こつ」の減衰の時定数(0.08秒で打ち切る)
   var THOCK_SEED = 11;             // 「こつ」の乱数の種(毎回同じ音になる)
-  var END_FADE_SEC = 0.6;          // 鳴る長さの最後に、ゼロまで下げる長さ
+  var END_FADE_SEC = 0.6;          // 鳴る長さの最後に、ゼロまで下げる長さ(終わりの消え方の長さの45%まで)
 
   // ---- 音色 B(聞き比べ用。テストモードのときだけ選べる) ----
   // 以前の試聴用の音「X2」(ド→ソ、当時のガムラン調)を、今の呼吸の型で鳴らす。上の音色 A とは別の作り方。
@@ -534,27 +543,44 @@
     };
   }
 
+  // 響かせ方の計画(長さ dur 秒の1音)。warp(t) は、減り方に使う時間(中ほどではゆっくり進み、消え始めで止まる)。
+  // release(t) は、終わりの消え方の倍率。fadeSec は、最後にゼロまで下げる長さ。
+  function ringPlan(dur) {
+    var R = Math.min(RING_RELEASE_MAX, Math.max(RING_RELEASE_MIN, RING_RELEASE_RATIO * dur));
+    var hold = dur - R;
+    var eHead = Math.exp(-RING_HEAD_SEC / RING_HEAD_TAU), floor = Math.pow(10, RING_FLOOR_DB / 20);
+    var natural = eHead * Math.exp(-(hold - RING_HEAD_SEC) / RING_HEAD_TAU);
+    var tauMid = (hold <= RING_HEAD_SEC || natural >= floor) ? RING_HEAD_TAU : (hold - RING_HEAD_SEC) / Math.log(eHead / floor);
+    var slow = tauMid / RING_HEAD_TAU, relTau = R / RING_RELEASE_SHAPE;
+    return {
+      hold: hold,
+      fadeSec: Math.min(END_FADE_SEC, R * 0.45),
+      warp: function (t) {
+        var tc = Math.min(t, hold);
+        return tc < RING_HEAD_SEC ? tc : RING_HEAD_SEC + (tc - RING_HEAD_SEC) / slow;
+      },
+      release: function (t) { return t > hold ? Math.exp(-(t - hold) / relTau) : 1; }
+    };
+  }
+
   // 1回たたいた音(長さ dur 秒)を out の at サンプル目から足す。
   // 各揺らぎは、鳴り終わりでちょうど谷(しぼむところ)に来るようにそろえ、終わりが「ぶつっ」と切れないようにする。
   function addStrike(out, at, freq, dur) {
     var len = Math.round(dur * SAMPLE_RATE);
-    var hold = dur - RELEASE_SEC;                                  // 消え始めまで
-    var tauF = hold / (-RELEASE_DB / 20 * Math.LN10);              // 基音が消え始めで RELEASE_DB に届く速さ
-    var k = tauF / BAR_MODES[0][2];                                // ほかの成分も同じ割合で
-    var relStart = Math.pow(10, RELEASE_DB / 20);
-    var fadeLen = END_FADE_SEC * SAMPLE_RATE;
+    var plan = ringPlan(dur);
+    var k = RING_HEAD_TAU / BAR_MODES[0][2];                       // ほかの成分も、基音と同じ割合で
+    var fadeLen = plan.fadeSec * SAMPLE_RATE;
     var rand = makeRandom(THOCK_SEED);
     var lpA = 1 - Math.exp(-2 * Math.PI * 2000 / SAMPLE_RATE);
     var hp = 0, hpPrev = 0, lp1 = 0, lp2 = 0;
     for (var i = 0; i < len; i++) {
       var t = i / SAMPLE_RATE;
+      var tw = plan.warp(t), rl = plan.release(t);
       var v = 0;
       for (var m = 0; m < BAR_MODES.length; m++) {
         var mode = BAR_MODES[m];
         var fr = freq * mode[0], tau = mode[2] * k, oLevel = mode[3], oHz = mode[4];
-        var e = m === 0
-          ? (t < hold ? Math.exp(-t / tauF) : relStart * Math.exp(-(t - hold) / RELEASE_TAU))
-          : Math.exp(-t / tau);
+        var e = Math.exp(-tw / tau) * rl;
         e *= mode[1];
         v += e * Math.sin(2 * Math.PI * fr * t);
         if (oLevel) v += oLevel * e * Math.sin(2 * Math.PI * (fr + oHz) * t + Math.PI - 2 * Math.PI * oHz * dur);
@@ -601,42 +627,41 @@
 
   // ---- 加えた音色(仕様書 4「音色の一覧」) ----
   // 高さは音色 A と同じ(吸う 約194Hz → 吐く 147Hz、約480セント)。楽器によって1オクターブ上げる(octave: 2)。
-  // gainDb:耳の感じ方(A特性)で測った大きさを、音色 A にそろえるための補正(試聴用の音声で測った値)。
+  // gainDb:耳の感じ方(A特性)で測った大きさを、音色 A にそろえるための補正(おすすめのペースで測った値)。
   // たたく・はじく音の partials:[周波数比, 大きさ, 消える速さの倍率(大きいほど早い), うなり(Hz), うなりの強さ]
   var CANDIDATE_TONES = {
     bowl: {      // シンギングボウル:鉢の成分(約1 : 2.7 : 5.2 : 8.4)を、ごく浅くうならせる。やわらかいバチ
-      octave: 1, gainDb: -1.3, attack: 0.04, click: 0.02, clickHz: 800, clickTau: 0.01,
+      octave: 1, gainDb: -0.6, attack: 0.04, click: 0.02, clickHz: 800, clickTau: 0.01,
       partials: [[1, 1, 1, 0.6, 0.25], [2.71, 0.7, 1.6, 1.1, 0.3], [5.15, 0.25, 3, 1.7, 0.3], [8.4, 0.08, 5, 0, 0]]
     },
     handpan: {   // ハンドパン:1 : 2 : 3 に調律された鋼。手でたたく、やわらかい「とん」
-      octave: 1, gainDb: -0.7, attack: 0.012, click: 0.06, clickHz: 600, clickTau: 0.015,
+      octave: 1, gainDb: -0.9, attack: 0.012, click: 0.06, clickHz: 600, clickTau: 0.015,
       partials: [[1, 1, 1, 0.4, 0.12], [2, 0.55, 1.4, 0, 0], [3, 0.3, 2, 0, 0], [4.02, 0.06, 3, 0, 0]]
     },
     kalimba: {   // カリンバ:はじいた金属の舌と、木の箱の響き。1オクターブ上
-      octave: 2, gainDb: -4.5, attack: 0.003, click: 0.05, clickHz: 2500, clickTau: 0.004,
+      octave: 2, gainDb: -4.7, attack: 0.003, click: 0.05, clickHz: 2500, clickTau: 0.004,
       partials: [[1, 1, 1, 0, 0], [2, 0.12, 2.5, 0, 0], [5.92, 0.18, 6, 0, 0]]
     },
     orgel: {     // オルゴール(低め):くしの歯をはじく音。1オクターブ上にとどめる
-      octave: 2, gainDb: -4.4, attack: 0.002, click: 0.02, clickHz: 4000, clickTau: 0.002,
+      octave: 2, gainDb: -4.5, attack: 0.002, click: 0.02, clickHz: 4000, clickTau: 0.002,
       partials: [[1, 1, 1, 0, 0], [5.4, 0.1, 4, 0, 0], [11.1, 0.03, 8, 0, 0]]
     }
   };
   var KOTO_GAIN_DB = -3.6;  // 琴
-  var PAD_GAIN_DB = -1.5;   // シンセ パッド
+  var PAD_GAIN_DB = -1.0;   // シンセ パッド
 
-  // たたく・はじく音の共通形。基音は音色 A と同じ消え方(最後の RELEASE_SEC 秒を RELEASE_DB から同じ形で)
+  // たたく・はじく音の共通形。響かせ方は音色 A と同じ決まり(ringPlan)
   function addStruck(out, at, f, dur, c) {
-    var len = Math.round(dur * SAMPLE_RATE), hold = dur - RELEASE_SEC;
-    var tauF = hold / (-RELEASE_DB / 20 * Math.LN10), rel = Math.pow(10, RELEASE_DB / 20);
+    var len = Math.round(dur * SAMPLE_RATE), plan = ringPlan(dur);
     var rand = makeRandom(3), lp = 0, lpA = 1 - Math.exp(-2 * Math.PI * c.clickHz / SAMPLE_RATE);
-    var fadeLen = END_FADE_SEC * SAMPLE_RATE;
+    var fadeLen = plan.fadeSec * SAMPLE_RATE;
     for (var i = 0; i < len; i++) {
       var t = i / SAMPLE_RATE;
-      var e1 = t < hold ? Math.exp(-t / tauF) : rel * Math.exp(-(t - hold) / RELEASE_TAU);
+      var tw = plan.warp(t), rl = plan.release(t);
       var v = 0;
       for (var m = 0; m < c.partials.length; m++) {
         var pt = c.partials[m], fr = f * pt[0];
-        var e = pt[2] === 1 ? e1 : e1 * Math.exp(-t * (pt[2] - 1) / tauF);
+        var e = Math.exp(-tw * pt[2] / RING_HEAD_TAU) * rl;
         v += pt[1] * e * Math.sin(2 * Math.PI * fr * t);
         if (pt[4]) v += pt[4] * pt[1] * e * Math.sin(2 * Math.PI * (fr + pt[3]) * t + Math.PI - 2 * Math.PI * pt[3] * dur);
       }
@@ -652,11 +677,10 @@
   }
 
   // 琴:はじいた弦。弦の長さの2割の位置ではじいた倍音(1〜12倍)、わずかな非調和。高い倍音ほど早く消える。
-  // 立ち上がりは速く(0.004秒)、ごく小さな「爪」の音。終わり方は音色 A と同じ。
+  // 立ち上がりは速く(0.004秒)、ごく小さな「爪」の音。響かせ方は音色 A と同じ決まり(ringPlan)。
   function addKoto(out, at, f, dur) {
-    var len = Math.round(dur * SAMPLE_RATE), hold = dur - RELEASE_SEC;
-    var tauF = hold / (-RELEASE_DB / 20 * Math.LN10), rel = Math.pow(10, RELEASE_DB / 20);
-    var seed = 7, fadeLen = END_FADE_SEC * SAMPLE_RATE, H = 12, n;
+    var len = Math.round(dur * SAMPLE_RATE), plan = ringPlan(dur);
+    var seed = 7, fadeLen = plan.fadeSec * SAMPLE_RATE, H = 12, n;
     var amp = [], cs = [], sn = [], dc = [], ds = [], dec = [], dk = [];
     for (n = 1; n <= H; n++) {
       var fn = f * n * Math.sqrt(1 + 0.00015 * n * n), w = 2 * Math.PI * fn / SAMPLE_RATE;
@@ -666,7 +690,7 @@
     }
     for (var i = 0; i < len; i++) {
       var t = i / SAMPLE_RATE;
-      var e1 = t < hold ? Math.exp(-t / tauF) : rel * Math.exp(-(t - hold) / RELEASE_TAU);
+      var e1 = Math.exp(-plan.warp(t) / RING_HEAD_TAU) * plan.release(t);
       var v = 0;
       for (n = 0; n < H; n++) {
         v += amp[n] * e1 * dec[n] * sn[n];
