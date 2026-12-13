@@ -235,17 +235,6 @@
   }
   .settings-bar button { min-width: 120px; }
   #settings h2:focus { outline: none; }
-  fieldset {
-    border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 16px;
-    margin: 0 0 16px;
-    padding: 8px 16px 12px;
-  }
-  legend {
-    color: var(--muted);
-    font-size: 14px;
-    padding: 0 6px;
-  }
   label.choice {
     display: flex;
     align-items: center;
@@ -554,9 +543,10 @@
   // 終わりに向けて小さくする:タイマーの最後の FADE_PART(長くても FADE_MAX_SEC 秒)で、FADE_END_DB まで下げる
   var FADE_PART = 0.25;
   var FADE_MAX_SEC = 600;
-  var COMBO_MAX = 5;               // 保存できる組み合わせの数(仕様書 13.4)
-  var COMBO_NAME_MAX = 20;         // 名前の長さ(文字)
   var FADE_END_DB = -40;           // 終わりの大きさ(始めより40dB 小さい。ほぼ聞こえない)
+  // 自分の組み合わせ(仕様書 13.4)
+  var COMBO_MAX = 5;               // 保存できる数
+  var COMBO_NAME_MAX = 20;         // 名前の長さ(文字)
   var STORAGE_KEY = 'breathing-guide:v1';
   var STORAGE_VERSION = 3;          // 保存の形の版。版がなければ第1版の保存として読む(仕様書 5)
 
@@ -886,7 +876,9 @@
     var len = Math.round(dur * SAMPLE_RATE);
     var k = Math.min(1, (dur / Math.log(TONE_B.decayRatio)) / TONE_B.modes[0][2]); // 鳴る長さの終わりで約30dB 小さくなるよう、時定数を縮める
     var phase = Math.PI - 2 * Math.PI * TONE_B.ombakHz * dur;                      // 鳴り終わりで揺らぎの谷
-    for (var i = 0; i < len; i++) {
+    // いちばん遅い成分が10万分の1より小さくなった後は、16bit では0になるため、計算を省く(長い音だけで効く)
+    var stop = Math.min(len, Math.round(TONE_B.modes[0][2] * k * Math.log(1e5) * SAMPLE_RATE));
+    for (var i = 0; i < stop; i++) {
       var t = i / SAMPLE_RATE;
       var att = t < TONE_B.malletSec ? Math.sin(Math.PI / 2 * t / TONE_B.malletSec) : 1;
       var v = 0;
