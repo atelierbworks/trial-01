@@ -225,6 +225,28 @@
     color: var(--muted);
   }
   #btnComboSave { width: 100%; margin-top: 6px; }
+  .preset-head {
+    margin: 16px 0 2px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .preset-row { margin: 6px 0; }
+  .preset-row .combo-apply {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 7px 16px;
+    border-radius: 16px;
+  }
+  .preset-row .combo-apply[aria-current="true"] { border-color: var(--accent); }
+  .preset-name { display: block; }
+  .nowrap { white-space: nowrap; }
+  .preset-desc {
+    display: block;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
   .settings-bar {
     display: flex;
     justify-content: center;
@@ -307,12 +329,14 @@
         <h2 id="settingsTitle" tabindex="-1">設定</h2>
         <div class="sec" id="secCombo">
           <div class="sec-head">
-            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyCombo"><span class="sec-name">保存した組み合わせ</span><span class="sec-value" id="valCombo"></span></button>
+            <button class="sec-toggle" type="button" aria-expanded="false" aria-controls="bodyCombo"><span class="sec-name">組み合わせ</span><span class="sec-value" id="valCombo"></span></button>
           </div>
           <div class="sec-body" id="bodyCombo" hidden>
             <div id="comboList"></div>
             <button id="btnComboSave" type="button">今の設定を保存</button>
             <div class="pace-sec" id="comboNote"></div>
+            <div class="preset-head" id="presetHead">見本</div>
+            <div id="presetList" role="group" aria-labelledby="presetHead"></div>
           </div>
         </div>
         <div class="sec" id="secTone">
@@ -615,6 +639,7 @@
   var intervalBlock = document.getElementById('intervalBlock');
   var chkFade = document.getElementById('chkFade');
   var comboList = document.getElementById('comboList');
+  var presetList = document.getElementById('presetList');
   var btnComboSave = document.getElementById('btnComboSave');
   var btnPitchDown = document.getElementById('btnPitchDown');
   var btnPitchUp = document.getElementById('btnPitchUp');
@@ -699,17 +724,43 @@
       note: o.note, fadeOut: o.fadeOut, timer: readTimer(o.timer) };
   }
 
-  // 今の設定と同じ組み合わせ(なければ null)
-  function matchedCombo() {
+  // 組み合わせ c が、今の設定 cur と同じか(秒数は 0.001秒の差まで同じとみなす)
+  function sameCombo(c, cur) {
+    var same = true;
+    COMBO_KEYS.forEach(function (k) { if (c[k] !== cur[k]) same = false; });
+    PACE_ITEMS.forEach(function (it) { if (Math.abs(c.pace[it.key] - cur.pace[it.key]) > 0.001) same = false; });
+    return same;
+  }
+
+  // list の中で、今の設定と同じ組み合わせ(なければ null)
+  function matchedIn(list) {
     var cur = comboFromSettings('');
-    for (var i = 0; i < settings.combos.length; i++) {
-      var c = settings.combos[i], same = true;
-      COMBO_KEYS.forEach(function (k) { if (c[k] !== cur[k]) same = false; });
-      PACE_ITEMS.forEach(function (it) { if (Math.abs(c.pace[it.key] - cur.pace[it.key]) > 0.001) same = false; });
-      if (same) return c;
-    }
+    for (var i = 0; i < list.length; i++) if (sameCombo(list[i], cur)) return list[i];
     return null;
   }
+
+  // 今の設定と同じ、保存した組み合わせ(なければ null)
+  function matchedCombo() { return matchedIn(settings.combos); }
+
+  // 見本(仕様書 14)。アプリが用意する組み合わせの例で、保存の枠は使わず、書き換えも削除もできない。
+  // 値と名前は仮置き(まだ聞いていない)で、研究の根拠はない。名前の決まりは仕様書 14.1(今の名前との食い違いは 11)。
+  // 保存した組み合わせと同じ検査(readCombo)を通し、通らないものは出さない。
+  var PRESET_SOURCE = [
+    { name: '睡眠', tone: 'bowl', pace: { inhale: 4.5, holdIn: 0, exhale: 5.5, holdOut: 0 }, pitch: 0,
+      mode: 'breath', interval: INTERVAL_DEFAULT, note: 'low', fadeOut: true, timer: 15 },
+    { name: '起床', tone: 'kalimba', pace: { inhale: 3.5, holdIn: 0, exhale: 3.5, holdOut: 0 }, pitch: 3,
+      mode: 'breath', interval: INTERVAL_DEFAULT, note: 'low', fadeOut: false, timer: 3 },
+    { name: 'リラックス', tone: 'a', pace: copyPace(RECOMMENDED_PACE), pitch: 0,
+      mode: 'breath', interval: INTERVAL_DEFAULT, note: 'low', fadeOut: false, timer: 10 },
+    { name: '活力', tone: 'orgel', pace: { inhale: 2.5, holdIn: 0, exhale: 2.5, holdOut: 0 }, pitch: 5,
+      mode: 'breath', interval: INTERVAL_DEFAULT, note: 'low', fadeOut: false, timer: 3 },
+    { name: '余白', tone: DEFAULT_TONE, pace: copyPace(RECOMMENDED_PACE), pitch: 0,
+      mode: 'interval', interval: 30, note: 'low', fadeOut: false, timer: TIMER_DEFAULT }
+  ];
+  var PRESETS = PRESET_SOURCE.map(readCombo).filter(function (c) { return c !== null; });
+
+  // 今の設定と同じ見本(なければ null)
+  function matchedPreset() { return matchedIn(PRESETS); }
 
   function loadSettings() {
     try {
@@ -1265,8 +1316,8 @@
   function sec1(v) { return v.toFixed(1); }
 
   // 開始前の画面のペース。止める時間は、あるときだけ出す(例:「吸う 4.0 ・ 止める 1.0 ・ 吐く 6.0秒」)
-  function paceLabel() {
-    var p = settings.pace, parts = ['吸う ' + sec1(p.inhale)];
+  function paceLabel(pace) {
+    var p = pace || settings.pace, parts = ['吸う ' + sec1(p.inhale)];
     if (p.holdIn > 0) parts.push('止める ' + sec1(p.holdIn));
     parts.push('吐く ' + sec1(p.exhale));
     if (p.holdOut > 0) parts.push('止める ' + sec1(p.holdOut));
@@ -1717,8 +1768,9 @@
 
   // 組み合わせの一覧:[名前(押すと、その設定になる)] [上書き] [名前] [削除]
   function renderCombos() {
-    var mc = matchedCombo(), n = settings.combos.length;
-    document.getElementById('valCombo').textContent = mc ? mc.name : (n ? n + 'つ' : 'まだありません');
+    var mc = matchedCombo(), mp = matchedPreset(), n = settings.combos.length;
+    // 自分の組み合わせと見本の両方と同じときは、自分の名前を出す
+    document.getElementById('valCombo').textContent = mc ? mc.name : mp ? mp.name : (n ? '保存 ' + n + 'つ' : '保存なし');
     var focusKey = null, ae = document.activeElement;
     if (ae && ae.parentNode && ae.parentNode.className === 'combo-row') focusKey = ae.getAttribute('data-k') + '/' + ae.parentNode.getAttribute('data-i');
     comboList.textContent = '';
@@ -1749,11 +1801,65 @@
     document.getElementById('comboNote').textContent = n >= COMBO_MAX
       ? COMBO_MAX + 'つまで保存できます。上書きか削除をしてください'
       : '音色、鳴らし方、ペース、高さ、タイマーをまとめて保存します(' + COMBO_MAX + 'つまで)';
+    var presetFocus = ae && ae.parentNode && ae.parentNode.className === 'preset-row' ? ae.parentNode.getAttribute('data-i') : null;
+    renderPresets(mp);
     if (focusKey) {
       var parts = focusKey.split('/');
       var el = comboList.querySelector('.combo-row[data-i="' + parts[1] + '"] [data-k="' + parts[0] + '"]');
       try { (el || btnComboSave).focus(); } catch (e) {}
     }
+    if (presetFocus !== null) {
+      var pe = presetList.querySelector('.preset-row[data-i="' + presetFocus + '"] button');
+      try { if (pe) pe.focus(); } catch (e3) {}
+    }
+  }
+
+  // 見本の説明:設定の事実だけ(例:「吸う 4.5 ・ 吐く 5.5秒 ・ シンギングボウル ・ 15分で、だんだん小さく」)
+  function presetParts(c) {
+    var parts = [];
+    if (c.mode === 'interval') {
+      parts.push(c.interval + '秒ごと');
+      if (c.note !== 'low') parts.push(noteName(c.note));
+    } else {
+      parts.push(paceLabel(c.pace));
+    }
+    parts.push(findTone(c.tone).name);
+    if (c.pitch !== 0) parts.push('高さ ' + (c.pitch > 0 ? '+' : '−') + Math.abs(c.pitch));
+    parts.push(timerLabel(c.timer) + (c.fadeOut && c.timer > 0 ? 'で、だんだん小さく' : ''));
+    return parts;
+  }
+  function presetDesc(c) { return presetParts(c).join(' ・ '); }
+
+  // 見本の一覧:[名前と説明(押すと、その設定になる)]だけ。上書き・名前の変更・削除は置かない
+  function renderPresets(mp) {
+    presetList.textContent = '';
+    PRESETS.forEach(function (c, i) {
+      var row = document.createElement('div');
+      row.className = 'preset-row';
+      row.setAttribute('data-i', String(i));
+      var bt = document.createElement('button');
+      bt.type = 'button';
+      bt.className = 'combo-apply';
+      var nm = document.createElement('span');
+      nm.className = 'preset-name';
+      nm.textContent = (c === mp ? '✓ ' : '') + c.name;
+      var ds = document.createElement('span');
+      ds.className = 'preset-desc';
+      // 区切り(・)のところでだけ折り返す
+      presetParts(c).forEach(function (t, k) {
+        if (k) ds.appendChild(document.createTextNode(' ・ '));
+        var sp = document.createElement('span');
+        sp.className = 'nowrap';
+        sp.textContent = t;
+        ds.appendChild(sp);
+      });
+      bt.appendChild(nm);
+      bt.appendChild(ds);
+      bt.setAttribute('aria-label', c.name + 'にする(' + presetDesc(c) + ')');
+      if (c === mp) bt.setAttribute('aria-current', 'true');
+      row.appendChild(bt);
+      presetList.appendChild(row);
+    });
   }
 
   function nextComboName() {
@@ -1798,6 +1904,15 @@
     if (name === null) return;
     settings.combos.push(comboFromSettings(name));
     saveSettings();
+    updateControls();
+  });
+
+  presetList.addEventListener('click', function (e) {
+    var bt = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!bt || (state !== 'stopped' && state !== 'error')) return;
+    var c = PRESETS[parseInt(bt.parentNode.getAttribute('data-i'), 10)];
+    if (!c) return;
+    applyCombo(c);
     updateControls();
   });
 
